@@ -240,17 +240,44 @@
     return !!(pl.movie && Object.keys(pl.movie).length) || !!(pl.playlist && Object.keys(pl.playlist).length);
   }
 
-  function checkFilmixPost(id, callback) {
-    var dev = '?user_dev_id=' + Math.random().toString(16).slice(2, 18) +
+  function filmixProbe(data) {
+    try { localStorage.setItem('__source_badges_filmix', JSON.stringify(data)); } catch (e) {}
+  }
+
+  function filmixDev() {
+    return '?user_dev_id=' + Math.random().toString(16).slice(2, 18) +
       '&user_dev_name=Xiaomi&user_dev_token=aaaabbbbccccddddeeeeffffaaaabbbb' +
       '&user_dev_vendor=Xiaomi&user_dev_os=14&user_dev_apk=2.2.0&app_lang=ru-rRU';
-    var target = 'http://filmixapp.cyou/api/v2/post/' + encodeURIComponent(id) + dev;
-    var prox = filmixProxy();
-    var url = prox ? proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/') : target;
-    var headers = prox ? {} : { 'User-Agent': 'okhttp/3.10.0' };
-    xhr(url, { headers: headers }, function (error, response) {
-      if (error) return callback('?');
-      var json = parseJson(response.text);
+  }
+
+  function filmixRequest(target, callback) {
+    xhr(target, { headers: { 'User-Agent': 'okhttp/3.10.0' } }, function (error, response) {
+      if (!error && response && response.status >= 200 && response.status < 400 && response.text) {
+        return callback(null, response, 'direct');
+      }
+      var prox = filmixProxy();
+      if (!prox) return callback(error || ('http ' + (response && response.status)), response, 'direct');
+      var url = proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/');
+      xhr(url, {}, function (error2, response2) {
+        if (error2) return callback(error2, response2, 'proxy');
+        callback(null, response2, 'proxy');
+      });
+    });
+  }
+
+  function checkFilmixPost(id, callback) {
+    var target = 'http://filmixapp.cyou/api/v2/post/' + encodeURIComponent(id) + filmixDev();
+    filmixRequest(target, function (error, response, via) {
+      var json = error ? null : parseJson(response.text);
+      filmixProbe({
+        at: Date.now(),
+        stage: 'post',
+        via: via,
+        status: response && response.status,
+        error: error ? safeString(error) : '',
+        len: response ? String(response.text || '').length : 0,
+        snippet: response ? safeString(response.text).slice(0, 120) : ''
+      });
       if (!json) return callback('?');
       if (filmixBlocked(json)) return callback('©');
       if (filmixHasLinks(json)) return callback('✓');
@@ -260,43 +287,30 @@
 
   function checkFilmix(movie, callback) {
     var title = titlesOf(movie)[0] || '';
+    var url = 'http://filmixapp.cyou/api/v2/search' + filmixDev() + '&story=' + encodeURIComponent(title);
 
-    function fromSearchFallback() {
-      var dev = '?user_dev_id=' + Math.random().toString(16).slice(2, 18) +
-        '&user_dev_name=Xiaomi&user_dev_token=aaaabbbbccccddddeeeeffffaaaabbbb' +
-        '&user_dev_vendor=Xiaomi&user_dev_os=14&user_dev_apk=2.2.0&app_lang=ru-rRU';
-      xhr('http://filmixapp.cyou/api/v2/search' + dev + '&story=' + encodeURIComponent(title), {
-        headers: { 'User-Agent': 'okhttp/3.10.0' }
-      }, function (error, response) {
-        if (error) return callback('?');
-        var json = parseJson(response.text);
-        var list = Array.isArray(json) ? json : [];
-        var items = list.map(function (post) {
-          return { id: post.id, title: post.title, orig: post.original_title || post.original_name, year: post.year };
-        });
-        var found = findMatch(items, movie);
-        if (found && found.id) return checkFilmixPost(found.id, callback);
-        callback('—');
+    filmixRequest(url, function (error, response, via) {
+      var json = error ? null : parseJson(response.text);
+      var list = Array.isArray(json) ? json : ((json && json.posts) || []);
+      var items = list.map(function (post) {
+        return { id: post.id, title: post.title, orig: post.original_title || post.original_name, year: post.year };
       });
-    }
-
-    var url = 'https://filmix.gg/api/v2/suggestions?search_word=' + encodeURIComponent(title);
-    xhr(url, {
-      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Referer': 'https://filmix.gg/' }
-    }, function (error, response) {
-      if (error) return fromSearchFallback();
-      var json = parseJson(response.text);
-      if (!json) return fromSearchFallback();
-      var posts = json.posts || json;
-      var items = [];
-      if (Array.isArray(posts)) {
-        posts.forEach(function (post) {
-          items.push({ id: post.id, title: post.title, orig: post.original_name || post.original_title, year: post.year });
-        });
-      }
       var found = findMatch(items, movie);
+      filmixProbe({
+        at: Date.now(),
+        stage: 'search',
+        via: via,
+        title: safeString(title),
+        status: response && response.status,
+        error: error ? safeString(error) : '',
+        len: response ? String(response.text || '').length : 0,
+        count: items.length,
+        found: found && found.id ? found.id : 0,
+        snippet: response ? safeString(response.text).slice(0, 120) : ''
+      });
       if (found && found.id) return checkFilmixPost(found.id, callback);
-      fromSearchFallback();
+      if (!Array.isArray(list) && !error) return callback('?');
+      callback('—');
     });
   }
 
@@ -412,27 +426,21 @@
     });
     if (count > 1) natural += 6 * (count - 1);
 
-    var available = Math.max(240, window.innerWidth - 48);
+    var available = Math.max(200, window.innerWidth - 48);
     var width = 0;
-    var justify = 'flex-end';
     var wrap = 'nowrap';
 
-    if (rect) {
-      var target = Math.min(Math.max(rect.width, 240), available);
-      if (natural && natural <= target) {
-        width = target;
-        justify = 'space-between';
-      } else if (natural) {
-        width = Math.min(natural + 2, available);
-        justify = 'flex-end';
-        if (natural + 2 > available) wrap = 'wrap';
+    if (natural) {
+      if (natural <= available) {
+        width = natural + 1;
       } else {
-        width = target;
+        width = available;
+        wrap = 'wrap';
       }
     }
 
-    bar.css({ width: width ? width + 'px' : 'auto' });
-    row.css({ width: '100%', justifyContent: justify, flexWrap: wrap });
+    bar.css({ width: width ? width + 'px' : 'auto', maxWidth: available + 'px' });
+    row.css({ width: '100%', justifyContent: 'flex-end', flexWrap: wrap });
 
     var height = bar.outerHeight() || 60;
     var right = 24;
