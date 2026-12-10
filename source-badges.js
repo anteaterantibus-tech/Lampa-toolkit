@@ -557,11 +557,10 @@
     var bar = jQuery('#' + BAR_ID);
     if (!bar.length) return;
     var show = false;
-    if (jQuery('.full-start').length) show = true;
     try {
       var act = Lampa.Activity.active();
-      if (act && (act.component === 'full' || act.activity === 'full' || act.url === 'full')) show = true;
-      if (act && act.component === 'online_mod') show = false;
+      if (act && (act.component === 'full' || act.url === 'full')) show = true;
+      if (act && (act.component === 'settings' || act.component === 'main' || act.component === 'online_mod' || act.component === 'category')) show = false;
     } catch (e) {}
     bar.css('display', show ? 'flex' : 'none');
     if (show) placeBar();
