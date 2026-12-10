@@ -65,11 +65,11 @@ HDrezka ✓   Filmix ✓
 Готовые ссылки для этого репозитория (jsDelivr):
 
 ```
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.9/friendly-errors.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.9/anti-stall.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.9/hdrezka-cookie-field.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.9/source-badges.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.9/poster-mirror.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.10/friendly-errors.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.10/anti-stall.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.10/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.10/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.10/poster-mirror.js
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 ```
 
@@ -80,9 +80,9 @@ https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 Вариант через jsDelivr (работает сразу после push, без GitHub Pages):
 
 ```
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.9/friendly-errors.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.9/anti-stall.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.9/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.10/friendly-errors.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.10/anti-stall.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.10/hdrezka-cookie-field.js
 ```
 
 Вариант через GitHub Pages (включить Pages: Settings → Pages → main / root):

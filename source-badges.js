@@ -562,6 +562,7 @@
       if (act && (act.component === 'full' || act.url === 'full')) show = true;
       if (act && (act.component === 'settings' || act.component === 'main' || act.component === 'online_mod' || act.component === 'category')) show = false;
     } catch (e) {}
+    if (jQuery('.settings:visible, .menu:visible, .extensions:visible, .about:visible, .keyboard:visible').length) show = false;
     bar.css('display', show ? 'flex' : 'none');
     if (show) placeBar();
   }, 500);
