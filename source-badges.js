@@ -556,13 +556,8 @@
   setInterval(function () {
     var bar = jQuery('#' + BAR_ID);
     if (!bar.length) return;
-    var show = false;
-    try {
-      var act = Lampa.Activity.active();
-      if (act && (act.component === 'full' || act.url === 'full')) show = true;
-      if (act && (act.component === 'settings' || act.component === 'main' || act.component === 'online_mod' || act.component === 'category')) show = false;
-    } catch (e) {}
-    if (jQuery('.settings:visible, .menu:visible, .extensions:visible, .about:visible, .keyboard:visible').length) show = false;
+    var show = !!anchorRect();
+    if (jQuery('.settings').filter(':visible').length && !jQuery('.full-start').filter(':visible').length) show = false;
     bar.css('display', show ? 'flex' : 'none');
     if (show) placeBar();
   }, 500);
