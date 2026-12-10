@@ -51,25 +51,20 @@ HDrezka ✓   Filmix ✓
 
 Клик по бейджу открывает Online Mod с выбранным балансером (`rezka2`, `filmix`). Результаты кэшируются на 30 минут. Требует установленный `online_mod.js`.
 
-Если прокси online_mod (`cors.nb557`/`cors.fx666`) недоступен, плагин переключает Filmix на прямые запросы, иначе мод показывает пустой список. Проверки Filmix идут напрямую, прокси используется только как резерв.
+Проверка Filmix идёт тем же путём, что и в моде: через его прокси, если тот включён в настройках, иначе напрямую. Если прокси недоступен (например, выключен обход блокировок), бейдж показывает `?` — это значит «не удалось проверить», а не «фильма нет».
 
 Файл: `source-badges.js`
-
-### Poster Mirror
-Чинит постеры карточки, если зеркало TMDB отвечает ошибкой: ловит `<img>` с `tmdb-img.rootu.top` / `image.tmdb.org` и повторяет загрузку через `https://imagetmdb.com`.
-
-Файл: `poster-mirror.js`
 
 ## Установка
 
 Готовые ссылки для этого репозитория (jsDelivr):
 
 ```
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/friendly-errors.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/anti-stall.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/hdrezka-cookie-field.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/source-badges.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/poster-mirror.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/friendly-errors.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/anti-stall.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 ```
 
 1. Опубликуйте этот репозиторий на GitHub (см. `PUBLISH.md`) или используйте свой хостинг.
@@ -79,9 +74,9 @@ https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.6/poster-mir
 Вариант через jsDelivr (работает сразу после push, без GitHub Pages):
 
 ```
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.6/friendly-errors.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.6/anti-stall.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.6/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/friendly-errors.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/anti-stall.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/hdrezka-cookie-field.js
 ```
 
 Вариант через GitHub Pages (включить Pages: Settings → Pages → main / root):
