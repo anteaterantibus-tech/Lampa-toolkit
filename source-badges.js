@@ -251,27 +251,18 @@
   }
 
   function filmixRequest(target, callback) {
-    xhr(target, { headers: { 'User-Agent': 'okhttp/3.10.0' } }, function (error, response) {
-      if (!error && response && response.status >= 200 && response.status < 400 && response.text) {
-        return callback(null, response, 'direct');
-      }
-      xhr(target + '&_r=' + Date.now(), {}, function (error2, response2) {
-        if (!error2 && response2 && response2.status >= 200 && response2.status < 400 && response2.text) {
-          return callback(null, response2, 'retry');
-        }
-        var prox = filmixProxy();
-        if (!prox) {
-          return callback(
-            error2 || error || ('http ' + ((response2 && response2.status) || (response && response.status))),
-            response2 || response,
-            'retry'
-          );
-        }
-        var url = proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/');
-        xhr(url, {}, function (error3, response3) {
-          if (error3) return callback(error3, response3, 'proxy');
-          callback(null, response3, 'proxy');
-        });
+    var prox = filmixProxy();
+    if (!prox) {
+      xhr(target, { headers: { 'User-Agent': 'okhttp/3.10.0' } }, function (error, response) {
+        callback(error || null, response, 'direct');
+      });
+      return;
+    }
+    var url = proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/');
+    xhr(url, {}, function (error, response) {
+      if (!error) return callback(null, response, 'proxy');
+      xhr(target, { headers: { 'User-Agent': 'okhttp/3.10.0' } }, function (error2, response2) {
+        callback(error2 || null, response2, 'direct');
       });
     });
   }
@@ -546,24 +537,10 @@
     renderBar(movie);
   }
 
-  function patchFilmixProxy() {
-    try {
-      if (!window.Lampa || !Lampa.Storage || Lampa.Storage.__filmixDirect) return;
-      if (Lampa.Platform && Lampa.Platform.is('android')) return;
-      var original = Lampa.Storage.field;
-      Lampa.Storage.field = function (name) {
-        if (name === 'online_mod_proxy_filmix') return false;
-        return original.apply(this, arguments);
-      };
-      Lampa.Storage.__filmixDirect = true;
-    } catch (e) {}
-  }
-
   function hook() {
     if (hooked) return;
     if (!window.Lampa || !Lampa.Listener) return;
     hooked = true;
-    patchFilmixProxy();
     Lampa.Listener.follow('full', onFull);
     try { localStorage.setItem('__source_badges_loaded', String(Date.now())); } catch (e) {}
   }
