@@ -51,17 +51,25 @@ HDrezka ✓   Filmix ✓
 
 Клик по бейджу открывает Online Mod с выбранным балансером (`rezka2`, `filmix`). Результаты кэшируются на 30 минут. Требует установленный `online_mod.js`.
 
+Если прокси online_mod (`cors.nb557`/`cors.fx666`) недоступен, плагин переключает Filmix на прямые запросы, иначе мод показывает пустой список. Проверки Filmix идут напрямую, прокси используется только как резерв.
+
 Файл: `source-badges.js`
+
+### Poster Mirror
+Чинит постеры карточки, если зеркало TMDB отвечает ошибкой: ловит `<img>` с `tmdb-img.rootu.top` / `image.tmdb.org` и повторяет загрузку через `https://imagetmdb.com`.
+
+Файл: `poster-mirror.js`
 
 ## Установка
 
 Готовые ссылки для этого репозитория (jsDelivr):
 
 ```
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.0/friendly-errors.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.0/anti-stall.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.0/hdrezka-cookie-field.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.0/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.2/friendly-errors.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.2/anti-stall.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.2/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.2/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.2/poster-mirror.js
 ```
 
 1. Опубликуйте этот репозиторий на GitHub (см. `PUBLISH.md`) или используйте свой хостинг.
@@ -71,9 +79,9 @@ https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.0/source-bad
 Вариант через jsDelivr (работает сразу после push, без GitHub Pages):
 
 ```
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.0/friendly-errors.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.0/anti-stall.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.0/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.2/friendly-errors.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.2/anti-stall.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.2/hdrezka-cookie-field.js
 ```
 
 Вариант через GitHub Pages (включить Pages: Settings → Pages → main / root):
