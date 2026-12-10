@@ -546,19 +546,6 @@
     renderBar(movie);
   }
 
-  function proxyAlive(callback) {
-    var settled = false;
-    function finish(alive) { if (!settled) { settled = true; callback(alive); } }
-    try {
-      var timer = setTimeout(function () { finish(false); }, 4000);
-      fetch('https://cors.nb557.workers.dev/', { mode: 'no-cors', cache: 'no-store' })
-        .then(function () { clearTimeout(timer); finish(true); })
-        .catch(function () { clearTimeout(timer); finish(false); });
-    } catch (e) {
-      finish(false);
-    }
-  }
-
   function patchFilmixProxy() {
     try {
       if (!window.Lampa || !Lampa.Storage || Lampa.Storage.__filmixDirect) return;
@@ -576,9 +563,7 @@
     if (hooked) return;
     if (!window.Lampa || !Lampa.Listener) return;
     hooked = true;
-    proxyAlive(function (alive) {
-      if (!alive) patchFilmixProxy();
-    });
+    patchFilmixProxy();
     Lampa.Listener.follow('full', onFull);
     try { localStorage.setItem('__source_badges_loaded', String(Date.now())); } catch (e) {}
   }
