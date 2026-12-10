@@ -547,6 +547,7 @@
   function patchFilmixProxy() {
     try {
       if (!window.Lampa || !Lampa.Storage || Lampa.Storage.__filmixDirect) return;
+      if (Lampa.Platform && Lampa.Platform.is('android')) return;
       var original = Lampa.Storage.field;
       Lampa.Storage.field = function (name) {
         if (name === 'online_mod_proxy_filmix') return false;
