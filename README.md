@@ -55,15 +55,21 @@ HDrezka ✓   Filmix ✓
 
 Файл: `source-badges.js`
 
+### Poster Mirror
+Чинит картинки карточки, которые не загрузились с заблокированных зеркал TMDB: постеры, логотипы фильмов (`clearlogo`), флаги и фоны. При ошибке загрузки `<img>` (или фоновой картинки в `style`) адрес `image.tmdb.org` / `media.themoviedb.org` / `tmdb-img.rootu.top` заменяется на рабочее зеркало `https://imagetmdb.com`, и картинка грузится заново. Последние замены пишутся в `localStorage.__poster_mirror_broken`.
+
+Файл: `poster-mirror.js`
+
 ## Установка
 
 Готовые ссылки для этого репозитория (jsDelivr):
 
 ```
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/friendly-errors.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/anti-stall.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/hdrezka-cookie-field.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.8/friendly-errors.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.8/anti-stall.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.8/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.8/source-badges.js
+https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.8/poster-mirror.js
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 ```
 
@@ -74,9 +80,9 @@ https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 Вариант через jsDelivr (работает сразу после push, без GitHub Pages):
 
 ```
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/friendly-errors.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/anti-stall.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.7/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.8/friendly-errors.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.8/anti-stall.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.8/hdrezka-cookie-field.js
 ```
 
 Вариант через GitHub Pages (включить Pages: Settings → Pages → main / root):
