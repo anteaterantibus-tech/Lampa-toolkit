@@ -127,7 +127,7 @@
         try { x.setRequestHeader(key, options.headers[key]); } catch (e) {}
       }
     }
-    x.onload = function () { callback(null, { status: x.status, text: x.responseText || '' }); };
+    x.onload = function () { callback(null, { status: x.status, text: x.responseText || '', url: x.responseURL || '' }); };
     x.onerror = function () { callback('network'); };
     x.ontimeout = function () { callback('timeout'); };
     try { x.send(options.body || null); } catch (e) { callback(String(e)); }
@@ -255,12 +255,23 @@
       if (!error && response && response.status >= 200 && response.status < 400 && response.text) {
         return callback(null, response, 'direct');
       }
-      var prox = filmixProxy();
-      if (!prox) return callback(error || ('http ' + (response && response.status)), response, 'direct');
-      var url = proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/');
-      xhr(url, {}, function (error2, response2) {
-        if (error2) return callback(error2, response2, 'proxy');
-        callback(null, response2, 'proxy');
+      xhr(target + '&_r=' + Date.now(), {}, function (error2, response2) {
+        if (!error2 && response2 && response2.status >= 200 && response2.status < 400 && response2.text) {
+          return callback(null, response2, 'retry');
+        }
+        var prox = filmixProxy();
+        if (!prox) {
+          return callback(
+            error2 || error || ('http ' + ((response2 && response2.status) || (response && response.status))),
+            response2 || response,
+            'retry'
+          );
+        }
+        var url = proxyLink(target, prox, 'param/User-Agent=' + encodeURIComponent('okhttp/3.10.0') + '/');
+        xhr(url, {}, function (error3, response3) {
+          if (error3) return callback(error3, response3, 'proxy');
+          callback(null, response3, 'proxy');
+        });
       });
     });
   }
@@ -272,11 +283,15 @@
       filmixProbe({
         at: Date.now(),
         stage: 'post',
+        id: String(id),
+        url: target.slice(0, 64) + '...',
+        resolved: response && response.url ? String(response.url).slice(0, 64) + '...' : '',
         via: via,
         status: response && response.status,
         error: error ? safeString(error) : '',
         len: response ? String(response.text || '').length : 0,
-        snippet: response ? safeString(response.text).slice(0, 120) : ''
+        snippet: response ? safeString(response.text).slice(0, 120) : '',
+        playerLinks: json ? Object.keys((json && json.player_links) || {}) : []
       });
       if (!json) return callback('?');
       if (filmixBlocked(json)) return callback('©');
