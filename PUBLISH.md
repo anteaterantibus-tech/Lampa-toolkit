@@ -42,9 +42,9 @@ GitHub → репозиторий → **Add file → Upload files** → пере
 Сразу после push работает jsDelivr (без GitHub Pages):
 
 ```
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.11/friendly-errors.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.11/anti-stall.js
-https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.11/hdrezka-cookie-field.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.12/friendly-errors.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.12/anti-stall.js
+https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.12/hdrezka-cookie-field.js
 ```
 
 Либо включи GitHub Pages: **Settings → Pages → Deploy from a branch → main / (root)**.

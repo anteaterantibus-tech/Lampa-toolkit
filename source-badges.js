@@ -553,13 +553,19 @@
     }
   }, 500);
 
+  var hideMisses = 0;
   setInterval(function () {
     var bar = jQuery('#' + BAR_ID);
     if (!bar.length) return;
-    var show = !!anchorRect();
-    if (jQuery('.settings').filter(':visible').length && !jQuery('.full-start').filter(':visible').length) show = false;
-    bar.css('display', show ? 'flex' : 'none');
-    if (show) placeBar();
+    var anchor = anchorRect();
+    if (anchor) {
+      hideMisses = 0;
+      if (bar.css('display') === 'none') bar.css('display', 'flex');
+      placeBar();
+    } else {
+      hideMisses++;
+      if (hideMisses >= 4 && bar.css('display') !== 'none') bar.css('display', 'none');
+    }
   }, 500);
 
   window.addEventListener('resize', placeBar);
