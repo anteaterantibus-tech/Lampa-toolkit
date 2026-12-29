@@ -14,6 +14,33 @@
   try {
     if (window.Hls) {
       var Orig = window.Hls;
+      function recover(inst, O) {
+        var tries = 0;
+        var lastTry = 0;
+        try {
+          inst.on(O.Events.ERROR, function (ev, data) {
+            if (!data || !data.fatal) return;
+            var d = String(data.details || '');
+            if (!/fragLoad|fragParsing|fragGap|manifestLoad|levelLoad|keyLoad|bufferStalled|bufferAppend/i.test(d)) return;
+            var now = Date.now();
+            if (now - lastTry > 30000) tries = 0;
+            if (tries >= 4) return;
+            tries++;
+            lastTry = now;
+            stats.count++;
+            stats.last = now;
+            save();
+            setTimeout(function () {
+              try {
+                if (/bufferStalled|bufferAppend|fragParsing/i.test(d)) inst.recoverMediaError();
+                else inst.startLoad();
+              } catch (e) {
+                try { inst.startLoad(); } catch (e2) {}
+              }
+            }, 400);
+          });
+        } catch (e) {}
+      }
       function Wrapped(config) {
         var c = config || {}, m = {};
         for (var k in c) m[k] = c[k];
@@ -21,7 +48,12 @@
         m.maxMaxBufferLength = Math.min(m.maxMaxBufferLength || 600, 60);
         m.maxBufferSize = Math.min(m.maxBufferSize || 60000000, 30000000);
         m.backBufferLength = 30;
-        return new Orig(m);
+        m.fragLoadingTimeOut = Math.max(m.fragLoadingTimeOut || 20000, 45000);
+        m.manifestLoadingTimeOut = Math.max(m.manifestLoadingTimeOut || 10000, 30000);
+        m.levelLoadingTimeOut = Math.max(m.levelLoadingTimeOut || 10000, 30000);
+        var inst = new Orig(m);
+        recover(inst, Orig);
+        return inst;
       }
       Wrapped.prototype = Orig.prototype;
       for (var k2 in Orig) {

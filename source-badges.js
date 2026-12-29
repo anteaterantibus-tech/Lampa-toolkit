@@ -553,12 +553,23 @@
     }
   }, 500);
 
+  function anchorOnTop(rect) {
+    try {
+      var el = document.elementFromPoint(rect.left + Math.min(rect.width / 2, 120), rect.top + rect.height / 2);
+      if (!el) return false;
+      return !!jQuery(el).closest('.full-start, .full-start-new, .cardify').length;
+    } catch (e) {
+      return true;
+    }
+  }
+
   var hideMisses = 0;
   setInterval(function () {
     var bar = jQuery('#' + BAR_ID);
     if (!bar.length) return;
     var anchor = anchorRect();
-    if (anchor) {
+    var onTop = anchor ? anchorOnTop(anchor) : false;
+    if (anchor && onTop) {
       hideMisses = 0;
       if (bar.css('display') === 'none') bar.css('display', 'flex');
       placeBar();
