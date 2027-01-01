@@ -90,11 +90,18 @@
     if (q >= 2160) return '4K';
     if (q >= 1440) return '1440p';
     if (q >= 1080) return '1080p';
+    if (q >= 720) return '720p';
+    if (q >= 480) return '480p';
+    if (q >= 360) return '360p';
     return q + 'p';
   }
   function normalizeQualityLabel(q) {
     if (q >= 2160) return '4K';
     if (q >= 1440) return '1440p';
+    if (q >= 1080) return '1080p';
+    if (q >= 720) return '720p';
+    if (q >= 480) return '480p';
+    if (q >= 360) return '360p';
     return q + 'p';
   }
   function resolutionQuality(width, height) {
@@ -130,9 +137,14 @@
     if (!list.length) return null;
     var map = {};
     for (var j = 0; j < list.length; j++) map[list[j].label] = list[j].file;
-    // Default to the lowest quality >= minQuality (stable 1080p instead of heavy 4K/1440p),
-    // but keep the full quality map available in the player.
-    var defaultItem = list[list.length - 1];
+    // Prefer the lowest quality >= minQuality (or 1080p when no limit is set);
+    // if everything is lower, take the best available.
+    var target = minQuality > 0 ? minQuality : 1080;
+    var defaultItem = null;
+    for (var dj = list.length - 1; dj >= 0; dj--) {
+      if (list[dj].quality >= target) { defaultItem = list[dj]; break; }
+    }
+    if (!defaultItem) defaultItem = list[0];
     return { map: map, url: defaultItem.file, max: list[0].quality, defaultLabel: defaultItem.label };
   }
 
@@ -917,7 +929,7 @@
       }
       return out.length ? out : false;
     }
-    function parseStreamResponse(ctx, json, minQuality, cb) {
+    function parseStreamResponse(ctx, json, minQuality, cb, onlyBest) {
       if (!json || json.success === false || !json.url) {
         var msg = json && (json.message || json.error) ? String(json.message || json.error) : 'Видео не найдено';
         return cb({ error: Err('rezka_no_stream', 'HDrezka: ' + msg) });
@@ -942,14 +954,13 @@
         if (!paid && q >= minQuality) items.push({ quality: q, label: label, file: link });
       }
       if (!items.length) {
-        var anyLabel = pl.length > 0;
-        return cb({ error: Err(anyLabel ? 'rezka_low_quality' : 'rezka_no_video', anyLabel ? ('HDrezka: нет качества ' + minQuality + 'p+ (есть только ниже)') : 'HDrezka: видео не найдено') });
+        return cb({ error: Err('rezka_no_video', 'HDrezka: видео не найдено') });
       }
       // HDrezka quality labels are not always true (e.g. "1080p" may serve 720p).
       // Probe the real resolution from the first HLS segment for each candidate.
       // In badge-only mode just probe the highest label (enough for the poster quality).
       var probeItems = items;
-      if (ctx.settings && ctx.settings.badgeOnly) {
+      if (onlyBest || (ctx.settings && ctx.settings.badgeOnly)) {
         var topItem = items[0];
         for (var ti = 1; ti < items.length; ti++) {
           if (items[ti].quality > topItem.quality) topItem = items[ti];
@@ -957,16 +968,15 @@
         probeItems = [topItem];
       }
       var probed = [];
-      var idx = 0;
-      function step() {
-        if (idx >= probeItems.length) return finish();
-        var it = probeItems[idx++];
+      var pendingProbe = probeItems.length;
+      probeItems.forEach(function (it) {
         probeHlsResolution(ctx, it.file, function (pr) {
           var realQ = pr && pr.quality ? pr.quality : it.quality;
           probed.push({ file: it.file, quality: realQ, label: qualityName(realQ), sourceQuality: it.quality });
-          step();
+          pendingProbe--;
+          if (pendingProbe <= 0) finish();
         });
-      }
+      });
       function finish() {
         probed.sort(function (a, b) { return b.quality - a.quality; });
         var list = [];
@@ -977,12 +987,13 @@
           seen[lbl] = true;
           list.push(probed[n]);
         }
-        if (!list.length) return cb({ error: Err('rezka_low_quality', 'HDrezka: нет качества ' + minQuality + 'p+') });
+        if (!list.length) return cb({ error: Err('rezka_no_video', 'HDrezka: видео не найдено') });
         var map = {};
         for (var m = 0; m < list.length; m++) map[normalizeQualityLabel(list[m].quality)] = ctx.hls(list[m].file);
+        var targetQ = minQuality > 0 ? minQuality : 1080;
         var defaultItem = null;
         for (var d = list.length - 1; d >= 0; d--) {
-          if (list[d].quality >= minQuality) { defaultItem = list[d]; break; }
+          if (list[d].quality >= targetQ) { defaultItem = list[d]; break; }
         }
         if (!defaultItem) defaultItem = list[0];
         var qmax = list[0].quality;
@@ -1017,9 +1028,8 @@
         if (subs) stream.subtitles = subs;
         cb({ stream: stream });
       }
-      step();
     }
-    function getMovieStream(ctx, host, ex, voice, minQuality, cb) {
+    function getMovieStream(ctx, host, ex, voice, minQuality, cb, onlyBest) {
       var body = 'id=' + encodeURIComponent(ex.filmId) +
         '&translator_id=' + encodeURIComponent(voice.id) +
         '&is_camrip=' + encodeURIComponent(voice.is_camrip || '0') +
@@ -1039,7 +1049,7 @@
         parseStreamResponse(ctx, json, minQuality, function (r) {
           if (r.error) return cb(r.error);
           cb(null, r.stream);
-        });
+        }, onlyBest);
       });
     }
     function getEpisodes(ctx, host, ex, voice, cb) {
@@ -1095,7 +1105,7 @@
         cb(null, seasons);
       });
     }
-    function getSeriesStream(ctx, host, ex, voice, seasonId, episodeId, minQuality, cb) {
+    function getSeriesStream(ctx, host, ex, voice, seasonId, episodeId, minQuality, cb, onlyBest) {
       var body = 'id=' + encodeURIComponent(ex.filmId) +
         '&translator_id=' + encodeURIComponent(voice.id) +
         '&season=' + encodeURIComponent(seasonId) +
@@ -1114,7 +1124,7 @@
         parseStreamResponse(ctx, json, minQuality, function (r) {
           if (r.error) return cb(r.error);
           cb(null, r.stream);
-        });
+        }, onlyBest);
       });
     }
 
@@ -1122,7 +1132,8 @@
       var pr = proxyRequired(ctx);
       if (pr) return cb(pr);
       var host = hostOf(ctx);
-      var minQuality = parseIntSafe(ctx.settings.minQuality, 1080) || 1080;
+      var minQuality = parseIntSafe(ctx.settings.minQuality, 0);
+      if (isNaN(minQuality) || minQuality < 0) minQuality = 0;
       findFilm(ctx, host, movie, function (err, found) {
         if (err) return cb(err);
         if (!found) return cb(null, null);
@@ -1267,7 +1278,7 @@
                           if (seasons[si].episodes && seasons[si].episodes.length) { firstSeason = seasons[si]; firstEp = seasons[si].episodes[0]; }
                         }
                         if (!firstEp) return cb(null, null);
-                        getSeriesStream(ctx, host, ex, voice, firstSeason.id, firstEp.id, minQuality, cb);
+                        getSeriesStream(ctx, host, ex, voice, firstSeason.id, firstEp.id, minQuality, cb, true);
                       }
                       var cachedFirst = probeCache['s:' + voice.id + ':1:1'];
                       if (cachedFirst && now() - cachedFirst.ts < 20 * 60 * 1000) return cb(null, cachedFirst.stream);
@@ -1282,7 +1293,7 @@
                           if (!seasons || !seasons.length) return cb(null, null);
                           runProbe(seasons);
                         });
-                      });
+                      }, true);
                     }
                   });
                 })(ex.voices[v]);
@@ -1305,7 +1316,7 @@
               }
               probeCache['m:' + voice.id] = { ts: now(), stream: stream };
               finish(stream);
-            });
+            }, true);
           }
           function tryProbeSeries(voiceIndex) {
             if (voiceIndex >= ex.voices.length) return cb(null, null);
@@ -1341,9 +1352,9 @@
                   probeEpisodes = seasons;
                   probeCache['s:' + voice.id + ':' + firstSeason.id + ':' + firstEp.id] = { ts: now(), stream: stream };
                   finish(stream);
-                });
+                }, true);
               });
-            });
+            }, true);
           }
           if (!ex.isSeries) tryProbeMovie(0);
           else tryProbeSeries(0);
@@ -1463,7 +1474,7 @@
       return out;
     }
     function resolveMovieStream(ctx, item, vt, minQuality, cb) {
-      var min = minQuality || 1080;
+      var min = minQuality || 0;
       var url = BASE + 'video/' + encodeURIComponent(item.vkId) + '?vt=' + encodeURIComponent(vt || '');
       ctx.request(url, { headers: playbackHeaders(), timeout: 18000 }, function (err, res) {
         if (err) return cb(err);
@@ -1486,7 +1497,7 @@
             }
           }
           var qm = buildQualityMap(items, min);
-          if (!qm) return cb(Err('cdn_low_quality', 'CDNVideoHub: нет качества ' + min + 'p+'));
+          if (!qm) return cb(Err('cdn_low_quality', 'CDNVideoHub: не найдено подходящее качество'));
           var qualities = Object.keys(qm.map).map(function (k) { return { label: k, quality: parseQuality(k), paid: false }; });
           qualities.sort(function (a, b) { return b.quality - a.quality; });
           cb(null, { url: qm.url, quality: qm.map, qualityMax: qm.max, qualities: qualities, provider: 'CDNVideoHub' });
@@ -1498,7 +1509,8 @@
       if (pr) return cb(pr);
       var sid = searchId(movie);
       if (!sid) return cb(null, null);
-      var minQuality = parseIntSafe(ctx.settings.minQuality, 1080) || 1080;
+      var minQuality = parseIntSafe(ctx.settings.minQuality, 0);
+      if (isNaN(minQuality) || minQuality < 0) minQuality = 0;
       var url = BASE + 'playlist?pub=2058&aggr=' + sid.aggr + '&id=' + encodeURIComponent(sid.id) + '&inct=true';
       ctx.request(url, { timeout: 18000 }, function (err, res) {
         if (err) return cb(err);
@@ -1636,7 +1648,7 @@
       var t0 = now();
       search(ctx, { title: 'Интерстеллар', imdb_id: 'tt0816692', year: 2014 }, function (err, res) {
         if (err) return cb({ ok: false, message: errorText(err), latency: now() - t0 });
-        if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден или нет 1080p+', latency: now() - t0 });
+        if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден', latency: now() - t0 });
         cb({ ok: true, message: 'Доступно ' + qualityName(res.qualityMax) + ', поток через прокси', latency: now() - t0 });
       });
     }
@@ -1751,7 +1763,8 @@
       var kp = movie.kinopoisk_id ? String(movie.kinopoisk_id) : '';
       var idPath = imdb ? ('imdb/' + imdb) : (kp ? ('kp/' + kp) : '');
       if (!idPath) return cb(null, null);
-      var minQuality = parseIntSafe(ctx.settings.minQuality, 1080) || 1080;
+      var minQuality = parseIntSafe(ctx.settings.minQuality, 0);
+      if (isNaN(minQuality) || minQuality < 0) minQuality = 0;
       fetchEmbed(ctx, idPath, function (err, data) {
         if (err) return cb(err);
         if (!data) return cb(null, null);
@@ -1886,7 +1899,7 @@
       var t0 = now();
       search(ctx, { title: 'Оппенгеймер', imdb_id: 'tt15398776', year: 2023 }, function (err, res) {
         if (err) return cb({ ok: false, message: errorText(err), latency: now() - t0 });
-        if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден или нет 1080p+', latency: now() - t0 });
+        if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден', latency: now() - t0 });
         cb({ ok: true, message: 'DASH ' + qualityName(res.qualityMax) + ' доступно', latency: now() - t0 });
       });
     }
@@ -1946,7 +1959,8 @@
     function search(ctx, movie, cb) {
       var title = movie.title || movie.name || movie.original_title || '';
       if (!title) return cb(null, null);
-      var minQuality = parseIntSafe(ctx.settings.minQuality, 1080) || 1080;
+      var minQuality = parseIntSafe(ctx.settings.minQuality, 0);
+      if (isNaN(minQuality) || minQuality < 0) minQuality = 0;
       searchTitle(ctx, title, function (err, list) {
         if (err) return cb(err);
         function pick(items) {
@@ -2160,14 +2174,14 @@
         }
         var best = 0;
         var pending = tasks.length;
-        var ctxFast = makeLookupContext(settings, storage, 360);
+        var ctxFast = makeLookupContext(settings, storage, 0);
         var fastDone = false;
         function afterFast() {
           if (fastDone) return;
           fastDone = true;
           if (best >= 1080 || !en.rezka) return finish(best);
           if (!info.title && !info.original_title) return finish(best);
-          var ctxRez = makeLookupContext(settings, storage, 720, { badgeOnly: true });
+          var ctxRez = makeLookupContext(settings, storage, 0, { badgeOnly: true });
           var rezDone = false;
           var rezTimer = setTimeout(function () {
             if (!rezDone) { rezDone = true; finish(best); }
@@ -2222,7 +2236,7 @@
       var idTimer = setTimeout(function () {
         if (!idDone) { idDone = true; afterIds(); }
       }, 2200);
-      var ctxDirect = makeLookupContext(settings, storage, 360);
+      var ctxDirect = makeLookupContext(settings, storage, 0);
       ctxDirect.request(url, { timeout: 2000, direct: true }, function (err, res) {
         if (idDone) return;
         idDone = true;
@@ -2318,10 +2332,13 @@
       anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
+    var limitQuality = boolVal(st.get('sourcehub_quality_limit', false), false);
+    var minSetting = parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080;
     return {
       proxy: savedProxy,
       token: trim(str('sourcehub_proxy_token', '')),
-      minQuality: parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080,
+      qualityLimit: limitQuality,
+      minQuality: limitQuality ? minSetting : 0,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
       rezkaName: trim(str('sourcehub_rezka_name', '')) || trim(str('online_mod_rezka2_name', '')),
       rezkaPassword: str('sourcehub_rezka_password', '') || str('online_mod_rezka2_password', ''),
@@ -2571,13 +2588,14 @@
 
     function updateHeader() {
       var title = movie.title;
+      var qsuffix = (ctx.settings.qualityLimit && ctx.settings.minQuality) ? (' · ' + qualityName(ctx.settings.minQuality) + '+') : '';
       var sub = '';
       if (status === 'loading') {
         sub = '<span class="sourcehub-pill sourcehub-pill--wait"><span class="sourcehub-dot"></span>Проверяем источники' + (pending > 0 ? ' · ' + pending : '') + '</span>';
       } else if (status === 'results') {
-        sub = '<span class="sourcehub-pill sourcehub-pill--ok"><span class="sourcehub-dot sourcehub-dot--ok"></span>Найдено ' + results.length + ' ' + pluralRu(results.length, ['источник', 'источника', 'источников']) + ' · ' + qualityName(ctx.settings.minQuality) + '+' + (pending > 0 ? ' · проверяем ещё' : '') + '</span>';
+        sub = '<span class="sourcehub-pill sourcehub-pill--ok"><span class="sourcehub-dot sourcehub-dot--ok"></span>Найдено ' + results.length + ' ' + pluralRu(results.length, ['источник', 'источника', 'источников']) + qsuffix + (pending > 0 ? ' · проверяем ещё' : '') + '</span>';
       } else {
-        sub = '<span class="sourcehub-pill sourcehub-pill--warn"><span class="sourcehub-dot"></span>Ничего не найдено · ' + qualityName(ctx.settings.minQuality) + '+</span>';
+        sub = '<span class="sourcehub-pill sourcehub-pill--warn"><span class="sourcehub-dot"></span>Ничего не найдено' + qsuffix + '</span>';
       }
       header.html(
         '<div class="sourcehub-head__row">' +
@@ -2720,7 +2738,7 @@
         }
         var box = $('<div class="sourcehub-empty">' +
           '<div class="sourcehub-empty__title">Нет доступных источников</div>' +
-          '<div class="sourcehub-empty__text">' + (errors.length ? 'Ни один источник не дал видео в качестве ' + qualityName(ctx.settings.minQuality) + '+. Подробности — в Настройки → Фильмоскоп → Проверить источники.' : 'Попробуйте повторить поиск или проверьте настройки прокси.') + '</div>' +
+          '<div class="sourcehub-empty__text">' + (errors.length ? 'Ни один источник не дал видео. Подробности — в Настройки → Фильмоскоп → Проверить источники.' : 'Попробуйте повторить поиск или проверьте настройки прокси.') + '</div>' +
           '</div>');
         scroll.append(box);
         var retry = makeItem(
@@ -2747,7 +2765,7 @@
               '<div class="sourcehub-item__meta">' + escapeHtml(res.meta || '') + '</div>' +
             '</div>' +
             '<div class="sourcehub-item__actions">' +
-              '<div class="sourcehub-item__badge ' + ((res.qualityMax || 0) >= 1440 ? 'sourcehub-item__badge--gold' : '') + '">' + escapeHtml(res.qualityMaxLabel || qualityName(res.qualityMax || ctx.settings.minQuality)) + '</div>' +
+              '<div class="sourcehub-item__badge ' + ((res.qualityMax || 0) >= 1440 ? 'sourcehub-item__badge--gold' : '') + '">' + escapeHtml(res.qualityMaxLabel || qualityName(res.qualityMax || 0) || '—') + '</div>' +
               '<div class="sourcehub-item__arrow">›</div>' +
             '</div>' +
           '</div>'
@@ -3799,8 +3817,13 @@
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
-        param: { name: 'sourcehub_min_quality', type: 'select', values: { '1080': '1080p', '1440': '1440p', '2160': '4K' }, 'default': '1080' },
-        field: { name: 'Минимальное качество', description: 'Источники/потоки ниже выбранного качества не показываются.' }
+        param: { name: 'sourcehub_quality_limit', type: 'trigger', 'default': false },
+        field: { name: 'Ограничивать качество', description: 'Если выключено — показываются все источники и любое доступное качество, включая 720p/480p/360p.' }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_min_quality', type: 'select', values: { '360': '360p', '480': '480p', '720': '720p', '1080': '1080p', '1440': '1440p', '2160': '4K' }, 'default': '1080' },
+        field: { name: 'Минимальное качество', description: 'Работает только если включено «Ограничивать качество».' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
@@ -3884,9 +3907,9 @@
         '<circle cx="32" cy="24" r="10.5" fill="url(#shubBtnG)"/>' +
         '<path d="M28.6 18.4l9 5.6-9 5.6V18.4z" fill="#fff"/>' +
       '</svg>';
-    var providerHtml = '<div class="full-start__button selector view--sourcehub sourcehub-provider" data-subtitle="1080p+ · 4K · без подписки">' +
+    var providerHtml = '<div class="full-start__button selector view--sourcehub sourcehub-provider" data-subtitle="Онлайн-источники · без подписки">' +
       iconHtml + '<span>Фильмоскоп</span></div>';
-    var shortcutHtml = '<div class="full-start__button selector sourcehub-shortcut" data-subtitle="1080p+ · 4K · без подписки">' +
+    var shortcutHtml = '<div class="full-start__button selector sourcehub-shortcut" data-subtitle="Онлайн-источники · без подписки">' +
       iconHtml + '<span>Фильмоскоп</span></div>';
 
     function bindOpen(btn, movie) {
@@ -4307,10 +4330,10 @@
       type: 'video',
       version: VERSION,
       name: 'Фильмоскоп',
-      description: 'Онлайн-источники 1080p+ — HDrezka, CDNVideoHub, Collaps, AniLibria',
+      description: 'Онлайн-источники — HDrezka, CDNVideoHub, Collaps, AniLibria',
       component: 'sourcehub',
       onContextMenu: function () {
-        return { name: 'Фильмоскоп', description: 'Смотреть онлайн в 1080p+' };
+        return { name: 'Фильмоскоп', description: 'Смотреть онлайн' };
       },
       onContextLauch: function (object) {
         openSourceHub(object || {});
