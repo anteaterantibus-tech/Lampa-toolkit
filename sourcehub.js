@@ -2000,20 +2000,31 @@
       if (!node || node.type !== 'play') return null;
       if (!L.Timeline || typeof L.Timeline.view !== 'function' || !L.Utils || typeof L.Utils.hash !== 'function') return null;
       try {
-        var title = movie.hash_title || movie.original_title || movie.title || '';
-        var hash;
-        if (node.season !== undefined && node.episode !== undefined) {
-          var sn = parseInt(node.season, 10) || 1;
-          var en = parseInt(node.episode, 10) || 1;
-          hash = L.Utils.hash([sn, sn > 10 ? ':' : '', en, title].join(''));
-        } else {
-          hash = L.Utils.hash(title);
+        var raw = movie.raw || {};
+        var titles = [];
+        [movie.hash_title, raw.original_name, raw.original_title, movie.original_title, raw.title, raw.name, movie.title].forEach(function (t) {
+          if (t && titles.indexOf(t) === -1) titles.push(t);
+        });
+        if (!titles.length) titles.push('');
+        var firstView = null;
+        for (var i = 0; i < titles.length; i++) {
+          var title = titles[i];
+          var hash;
+          if (node.season !== undefined && node.episode !== undefined) {
+            var sn = parseInt(node.season, 10) || 1;
+            var en = parseInt(node.episode, 10) || 1;
+            hash = L.Utils.hash([sn, sn > 10 ? ':' : '', en, title].join(''));
+          } else {
+            hash = L.Utils.hash(title);
+          }
+          var view = L.Timeline.view(hash);
+          if (!firstView) firstView = view;
+          if (view && (view.percent || view.time || view.duration)) {
+            node.timeline = view;
+            return view;
+          }
         }
-        var view = L.Timeline.view(hash);
-        if (view && (view.percent || view.time || view.duration)) {
-          node.timeline = view;
-        }
-        return view;
+        return firstView;
       } catch (e) { return null; }
     }
 
