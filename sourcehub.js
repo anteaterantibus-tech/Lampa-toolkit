@@ -36,7 +36,7 @@
   }
   function decodePlain(s) { return decodeEntities(stripTags(String(s || ''))); }
   function normTitle(s) {
-    return decodePlain(s).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    return decodePlain(s).toLowerCase().replace(/ё/g, 'е').replace(/э/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
   }
   function cleanTitle(s) {
     s = String(s || '');
@@ -785,7 +785,7 @@
           var entyM = inner.match(/<span[^>]*class="[^"]*enty[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
           var enty = entyM ? decodePlain(entyM[1]) : '';
           var full = decodePlain(inner);
-          var yearM = full.match(/\(([^()]*?)\b(19\d{2}|20\d{2})(?:\s*-\s*[\d.]+)?\)\s*$/);
+          var yearM = full.match(/\(([^()]*?)\b(19\d{2}|20\d{2})(?:\s*-\s*[\d.]+)?\)/);
           var itemYear = yearM ? parseInt(yearM[2], 10) : 0;
           var orig = '';
           if (yearM) {
@@ -2009,7 +2009,7 @@
       movie.imdb_id = info.imdb_id;
       movie.kinopoisk_id = info.kinopoisk_id;
       movie.id = info.id;
-      var guard = setTimeout(function () { done(0); }, 14000);
+      var guard = setTimeout(function () { done(0); }, 10000);
       function finish(q) { clearTimeout(guard); done(q); }
 
       function afterIds() {
@@ -2038,7 +2038,7 @@
           var rezDone = false;
           var rezTimer = setTimeout(function () {
             if (!rezDone) { rezDone = true; finish(best); }
-          }, 9000);
+          }, 6000);
           try {
             Rezka.search(ctxRez, movie, function (err, res) {
               if (rezDone) return;
@@ -2059,7 +2059,7 @@
             taskDone = true;
             pending--;
             if (pending <= 0) afterFast();
-          }, 9000);
+          }, 6000);
           function cb2(err, res) {
             if (taskDone) return;
             taskDone = true;
@@ -2088,9 +2088,9 @@
       var idDone = false;
       var idTimer = setTimeout(function () {
         if (!idDone) { idDone = true; afterIds(); }
-      }, 4500);
+      }, 2200);
       var ctxDirect = makeLookupContext(settings, storage, 360);
-      ctxDirect.request(url, { timeout: 4000, direct: true }, function (err, res) {
+      ctxDirect.request(url, { timeout: 2000, direct: true }, function (err, res) {
         if (idDone) return;
         idDone = true;
         clearTimeout(idTimer);
@@ -2304,9 +2304,7 @@
       '.full-start__button.view--sourcehub{position:relative;}',
       '.full-start__button.view--sourcehub:before{content:"";position:absolute;inset:-1px;border-radius:inherit;background:linear-gradient(135deg,rgba(124,92,255,0.35),rgba(47,155,255,0.22),rgba(43,227,165,0.28));opacity:0;transition:opacity .18s;pointer-events:none;}',
       '.full-start__button.view--sourcehub.focus:before{opacity:1;}',
-      '.sourcehub-card-quality{position:absolute!important;left:-0.8em!important;bottom:1em!important;z-index:6;padding:0.4em 0.45em!important;background:#ffe216!important;color:#000!important;font-size:0.8em!important;line-height:1.05;border-radius:0.3em!important;font-weight:700;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,0.25);}',
-      '.card--small .sourcehub-card-quality{bottom:0.7em!important;font-size:0.72em!important;}',
-      '.card--wide .sourcehub-card-quality{bottom:0.8em!important;}'
+      '.sourcehub-card-quality{pointer-events:none;}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = 'sourcehub-styles';
@@ -3417,7 +3415,7 @@
     var queue = [];
     var inflight = {};
     var active = 0;
-    var MAX_ACTIVE = 2;
+    var MAX_ACTIVE = 6;
     var generation = 0;
     var diskCache = null;
 
@@ -3499,6 +3497,21 @@
       if (!d || typeof d !== 'object') return null;
       if (!(d.id || d.title || d.name || d.original_title || d.original_name)) return null;
       return d;
+    }
+
+    function ensureTypeBadge(el) {
+      if (!el || !el.querySelector) return;
+      var card = cardDataOf(el);
+      if (!card) return;
+      var view = el.querySelector('.card__view');
+      if (!view) return;
+      if (view.querySelector('.card__type')) return;
+      var isTv = !!(card.original_name || card.first_air_date || card.media_type === 'tv');
+      var type = document.createElement('div');
+      type.className = 'card__type sourcehub-card-type';
+      type.setAttribute('data-sourcehub-created', '1');
+      type.textContent = isTv ? 'TV' : 'MOV';
+      view.appendChild(type);
     }
 
     function isInViewport(el) {
@@ -3638,17 +3651,26 @@
       }
     }
 
+    function shouldProcessCard(el) {
+      if (!el || !el.parentNode) return false;
+      if (el.style && el.style.visibility === 'hidden') return false;
+      return el.visible === true || isInViewport(el);
+    }
+
     function bindCard(el) {
       if (!el || !el.classList || !el.classList.contains('card')) return;
+      try { ensureTypeBadge(el); } catch (e) {}
       if (el.__sourcehubBadgeBound) return;
       el.__sourcehubBadgeBound = true;
       var onVisible = function () {
+        try { ensureTypeBadge(el); } catch (e) {}
         if (isEnabled()) processCard(el);
       };
       try { el.addEventListener('visible', onVisible); } catch (e) {}
-      try { el.addEventListener('visible:change', function () { if (isEnabled() && isInViewport(el)) processCard(el); }); } catch (e) {}
+      try { el.addEventListener('visible:change', function () { if (isEnabled() && shouldProcessCard(el)) processCard(el); }); } catch (e) {}
       setTimeout(function () {
-        if (isEnabled() && el.parentNode && isInViewport(el)) processCard(el);
+        try { ensureTypeBadge(el); } catch (e) {}
+        if (isEnabled() && shouldProcessCard(el)) processCard(el);
       }, 250);
     }
 
@@ -3678,15 +3700,27 @@
       if (observer) { try { observer.disconnect(); } catch (e) {} observer = null; }
     }
 
+    var refreshTimer = null;
     function refreshVisible() {
-      if (!isEnabled()) return;
       scanNode(document.body);
+      if (!isEnabled()) return;
       try {
         var cards = document.querySelectorAll('.card');
         for (var i = 0; i < cards.length; i++) {
-          if (isInViewport(cards[i])) processCard(cards[i]);
+          var el = cards[i];
+          if (shouldProcessCard(el)) processCard(el);
+          else if (el.__sourcehubBadgeBound && el.visible === true && el.style && el.style.visibility === 'hidden') {
+            // hidden cards are skipped until they become actually visible
+          }
         }
       } catch (e) {}
+    }
+    function scheduleRefresh() {
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(function () {
+        refreshTimer = null;
+        refreshVisible();
+      }, 120);
     }
 
     function init() {
@@ -3702,7 +3736,6 @@
               generation++;
               queue = [];
               inflight = {};
-              stopObserver();
               removeAllBadges();
             }
           } else if (e.name === 'sourcehub_proxy' ||
@@ -3716,10 +3749,13 @@
           }
         });
       } catch (e) {}
-      if (!isEnabled()) return;
       startObserver();
       refreshVisible();
-      setTimeout(function () { if (isEnabled()) refreshVisible(); }, 1200);
+      setTimeout(function () { refreshVisible(); }, 1200);
+      try {
+        window.addEventListener('scroll', scheduleRefresh, true);
+        window.addEventListener('resize', scheduleRefresh, false);
+      } catch (e) {}
     }
 
     return { init: init };
