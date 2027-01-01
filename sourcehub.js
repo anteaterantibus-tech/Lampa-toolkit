@@ -3217,7 +3217,18 @@
       var badge = node.badge || (node.quality ? qualityName(node.quality) : '');
       var icon = isFolder ? '›' : '▶';
       var view = isFolder ? null : timelineViewForNode(node);
-      var summary = isFolder ? summarizeEpisodeRefs(node._episodes) : null;
+      var summary = null;
+      if (isFolder && node._episodes && node._episodes.length) {
+        var showFolderSummary = node.seasonNumber !== undefined && node.seasonNumber !== null;
+        if (!showFolderSummary && node.voiceName) {
+          var voiceRec = getContinueRecord();
+          showFolderSummary = !!(voiceRec && voiceRec.voiceName &&
+            normTitle(voiceRec.voiceName) === normTitle(node.voiceName) &&
+            (!voiceRec.provider || !node.provider || voiceRec.provider === node.provider));
+        }
+        if (!showFolderSummary && !node.voiceName) showFolderSummary = true;
+        if (showFolderSummary) summary = summarizeEpisodeRefs(node._episodes);
+      }
       var progressMeta = '';
       var progressHtml = '';
       if (view && view.percent > 0) {
