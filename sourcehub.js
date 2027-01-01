@@ -9,6 +9,7 @@
   var VERSION = '1.0.0';
   var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
   var REZKA_DEFAULT_MIRROR = 'https://rezka.fi';
+  var DEFAULT_PROXY = 'https://sourcehub-proxy.anteaterantibus.workers.dev';
   var REZKA_VOID_HOST = 'https://b1.loftfilm3.link/';
 
   // =========================================================================
@@ -1674,7 +1675,7 @@
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
     return {
-      proxy: savedProxy,
+      proxy: savedProxy || DEFAULT_PROXY,
       token: trim(str('sourcehub_proxy_token', '')),
       minQuality: parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -1858,7 +1859,7 @@
             '</div></li>';
         });
         var proxy = normalizeProxy(ctx.settings.proxy);
-        var info = proxy ? ('Прокси: ' + proxy) : 'Прокси не настроен. HDrezka и CDNVideoHub требуют прокси (Cloudflare Worker или локальный сервер).';
+        var info = proxy ? 'Прокси: подключён' : 'Прокси не настроен. HDrezka и CDNVideoHub требуют прокси.';
         var html = $('<div class="sourcehub-modal">' +
           '<div class="sourcehub-modal__hint">' + escapeHtml(info) + '</div>' +
           '<ul class="sourcehub-health">' + items + '</ul>' +
@@ -2572,16 +2573,6 @@
         component: 'sourcehub',
         name: 'Фильмоскоп',
         icon: '<svg width="39" height="39" viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="shubG" x1="4" y1="4" x2="35" y2="35" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs><rect x="3" y="6" width="33" height="27" rx="8" fill="url(#shubG)" fill-opacity=".16" stroke="url(#shubG)" stroke-width="2.4"/><path d="M10 14.5h8M10 19.5h5M10 24.5h6" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/><circle cx="26" cy="19.5" r="8" fill="url(#shubG)"/><path d="M23.6 15.8l6 3.7-6 3.7v-7.4z" fill="white"/></svg>'
-      });
-      L.SettingsApi.addParam({
-        component: 'sourcehub',
-        param: { name: 'sourcehub_proxy', placeholder: 'https://ваш-worker.workers.dev или http://192.168.1.10:8787', type: 'input', values: '', 'default': '' },
-        field: { name: 'Прокси', description: 'Вставьте адрес своего прокси (Worker или локальный SourceHub-Proxy). Нужен для HDrezka и CDNVideoHub.' }
-      });
-      L.SettingsApi.addParam({
-        component: 'sourcehub',
-        param: { name: 'sourcehub_proxy_token', placeholder: 'необязательно', type: 'input', values: '', 'default': '' },
-        field: { name: 'Токен прокси', description: 'Если вы задали PROXY_TOKEN в настройках Worker.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
