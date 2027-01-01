@@ -759,9 +759,13 @@
             };
           }
           function episodeNode(voice, season, ep) {
+            var sn = parseInt(season.id, 10); if (isNaN(sn)) sn = 1;
+            var en = parseInt(ep.id, 10); if (isNaN(en)) en = 1;
             return {
               type: 'play',
               provider: 'HDrezka',
+              season: sn,
+              episode: en,
               title: ep.title || ('Серия ' + ep.id),
               meta: 'HDrezka · ' + (voice.name || ''),
               play: function (done) {
@@ -1093,6 +1097,8 @@
                             nodes.push({
                               type: 'play',
                               provider: 'CDNVideoHub',
+                              season: parseInt(ep.season, 10) || 1,
+                              episode: parseInt(ep.episode, 10) || 1,
                               title: 'Серия ' + (ep.episode || '?'),
                               meta: 'CDNVideoHub · ' + vName,
                               play: function (done3) { resolveMovieStream(ctx, ep, vt, minQuality, done3); }
@@ -1274,6 +1280,8 @@
                       nodes.push({
                         type: 'play',
                         provider: 'Collaps',
+                        season: parseInt(s.season, 10) || 1,
+                        episode: parseInt(ep.episode, 10) || 1,
                         title: 'Серия ' + (ep.episode || '?'),
                         meta: 'Collaps · DASH',
                         play: function (done2) {
@@ -1454,6 +1462,8 @@
               return {
                 type: 'play',
                 provider: 'AniLibria',
+                season: 1,
+                episode: parseInt(num, 10) || (idx + 1),
                 title: 'Серия ' + num,
                 meta: 'AniLibria 1080p' + (ep.name ? ' · ' + ep.name : ''),
                 play: function (done2) {
@@ -1632,10 +1642,12 @@
     card = card || {};
     var title = card.title || card.name || card.original_title || card.original_name || 'Без названия';
     var orig = card.original_title || card.original_name || '';
+    var hashTitle = card.original_name || card.original_title || card.title || card.name || title;
     var year = parseInt(String(card.release_date || card.first_air_date || card.year || '').slice(0, 4), 10) || 0;
     return {
       title: title,
       original_title: orig,
+      hash_title: hashTitle,
       year: year,
       imdb_id: card.imdb_id || '',
       kinopoisk_id: card.kinopoisk_id || card.kp_id || '',
@@ -1663,7 +1675,10 @@
       '.sourcehub-page{padding:0 0 1em;}',
       '.sourcehub-list{padding:0 0.8em;}',
       '.sourcehub-group-title{font-size:0.78em;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.45);padding:0.85em 0.6em 0.35em;}',
-      '.sourcehub-item{display:flex;align-items:center;gap:0.85em;padding:0.72em 0.9em;margin:0.28em 0;border-radius:12px;background:rgba(255,255,255,0.055);border:1px solid rgba(255,255,255,0.045);transition:background .15s,transform .15s;outline:none;}',
+      '.sourcehub-item{position:relative;overflow:hidden;display:flex;align-items:center;gap:0.85em;padding:0.72em 0.9em;margin:0.28em 0;border-radius:12px;background:rgba(255,255,255,0.055);border:1px solid rgba(255,255,255,0.045);transition:background .15s,transform .15s;outline:none;}',
+      '.sourcehub-item__progress{position:absolute;left:0;bottom:0;height:2px;background:linear-gradient(90deg,#2f9bff,#2be3a5);border-radius:0 2px 2px 0;opacity:.95;max-width:100%;}',
+      '.sourcehub-scroll .sourcehub-list{padding-bottom:7em;}',
+      '.sourcehub-scroll .sourcehub-empty{margin-bottom:7em;}',
       '.sourcehub-item.focus{background:rgba(255,255,255,0.16);border-color:rgba(147,197,253,0.5);transform:scale(1.012);box-shadow:0 0 0 1px rgba(47,155,255,0.25),0 8px 24px rgba(0,0,0,0.25);}',
       '.sourcehub-item__icon{flex:0 0 auto;width:2.7em;height:2.7em;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:0.9em;letter-spacing:0.02em;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.18);}',
       '.sourcehub-icon--rezka{background:linear-gradient(135deg,#ff5f57,#ff9f43);}',
@@ -1981,19 +1996,50 @@
       refreshFocus();
     }
 
+    function timelineViewForNode(node) {
+      if (!node || node.type !== 'play') return null;
+      if (!L.Timeline || typeof L.Timeline.view !== 'function' || !L.Utils || typeof L.Utils.hash !== 'function') return null;
+      try {
+        var title = movie.hash_title || movie.original_title || movie.title || '';
+        var hash;
+        if (node.season !== undefined && node.episode !== undefined) {
+          var sn = parseInt(node.season, 10) || 1;
+          var en = parseInt(node.episode, 10) || 1;
+          hash = L.Utils.hash([sn, sn > 10 ? ':' : '', en, title].join(''));
+        } else {
+          hash = L.Utils.hash(title);
+        }
+        var view = L.Timeline.view(hash);
+        if (view && (view.percent || view.time || view.duration)) {
+          node.timeline = view;
+        }
+        return view;
+      } catch (e) { return null; }
+    }
+
     function nodeItem(node) {
       var isFolder = node.type === 'folder';
       var badge = node.badge || (node.quality ? qualityName(node.quality) : '');
       var icon = isFolder ? '›' : '▶';
+      var view = isFolder ? null : timelineViewForNode(node);
+      var progressMeta = '';
+      var progressHtml = '';
+      if (view && view.percent > 0) {
+        var pct = Math.min(100, Math.max(0, view.percent));
+        progressMeta = ' · ' + (pct >= 95 ? 'просмотрено' : ('просмотрено ' + Math.round(pct) + '%'));
+        progressHtml = '<div class="sourcehub-item__progress" style="width:' + pct + '%"></div>';
+      }
+      var metaText = (node.meta || '') + progressMeta;
       var html =
         '<div class="selector sourcehub-item ' + (isFolder ? '' : 'sourcehub-item--play') + '">' +
           '<div class="sourcehub-item__icon" style="background:' + (node.color || 'rgba(255,255,255,0.12)') + '">' + (isFolder ? '▸' : '▶') + '</div>' +
           '<div class="sourcehub-item__body">' +
             '<div class="sourcehub-item__title">' + escapeHtml(node.title || 'Без названия') + '</div>' +
-            (node.meta ? '<div class="sourcehub-item__meta">' + escapeHtml(node.meta) + '</div>' : '') +
+            (metaText ? '<div class="sourcehub-item__meta">' + escapeHtml(metaText) + '</div>' : '') +
           '</div>' +
           (badge ? '<div class="sourcehub-item__badge">' + escapeHtml(badge) + '</div>' : '') +
           '<div class="sourcehub-item__arrow" style="color:' + (isFolder ? 'rgba(255,255,255,.55)' : '#7ff0a8') + '">' + icon + '</div>' +
+          progressHtml +
         '</div>';
       return html;
     }
@@ -2141,7 +2187,8 @@
         url: stream.url,
         quality: stream.quality || undefined,
         title: stream.title || node.title || movie.title,
-        subtitles: stream.subtitles || false
+        subtitles: stream.subtitles || false,
+        timeline: node.timeline || timelineViewForNode(node) || undefined
       };
       if (stream.provider) play.provider = stream.provider;
       if (stream.tracks && stream.tracks.length) play.translate = { tracks: stream.tracks };
@@ -2266,7 +2313,7 @@
       injectStyles();
       try { files.appendFiles(scroll.render()); } catch (e) {}
       try { files.appendHead(header); } catch (e) {}
-      try { scroll.body().addClass('torrent-list'); } catch (e) {}
+      try { scroll.body().addClass('torrent-list sourcehub-scroll'); } catch (e) {}
       try { scroll.minus(files.render().find('.explorer__files-head')); } catch (e) {}
     };
 
