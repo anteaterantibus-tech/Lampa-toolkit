@@ -1159,8 +1159,18 @@
               for (var i = 0; i < seasons.length; i++) {
                 (function (season) {
                   if (!season.episodes || !season.episodes.length) return;
+                  var sn = parseInt(season.id, 10) || 1;
+                  var epRefs = [];
+                  for (var ri = 0; ri < season.episodes.length; ri++) {
+                    epRefs.push({ season: sn, episode: parseInt(season.episodes[ri].id, 10) || 1 });
+                  }
                   out.push({
                     type: 'folder',
+                    provider: 'HDrezka',
+                    voiceName: voice.name || '',
+                    voiceId: voice.id || '',
+                    seasonNumber: sn,
+                    _episodes: epRefs,
                     title: season.title || ('Сезон ' + season.id),
                     meta: season.episodes.length + ' серий · HDrezka',
                     load: function (done) {
@@ -1199,6 +1209,14 @@
               for (var v = 0; v < ex.voices.length; v++) {
                 (function (voice) {
                   var episodesCache = (v === 0 && probeEpisodes) ? probeEpisodes : null;
+                  var voiceRefs = [];
+                  if (episodesCache && episodesCache.length) {
+                    for (var vc = 0; vc < episodesCache.length; vc++) {
+                      var vsn = parseInt(episodesCache[vc].id, 10) || 1;
+                      var veps = episodesCache[vc].episodes || [];
+                      for (var ve = 0; ve < veps.length; ve++) voiceRefs.push({ season: vsn, episode: parseInt(veps[ve].id, 10) || 1 });
+                    }
+                  }
                   result.root.push({
                     type: 'folder',
                     provider: 'HDrezka',
@@ -1206,6 +1224,7 @@
                     voiceId: voice.id || '',
                     premium: !!voice.premium,
                     badge: voice.premium ? 'Premium' : '',
+                    _episodes: voiceRefs,
                     title: voice.name || 'Озвучка',
                     meta: 'HDrezka · озвучка' + (voice.premium ? ' · Premium' : ''),
                     load: function (done) { seasonsForVoice(voice, episodesCache, done); },
@@ -1482,6 +1501,9 @@
                 type: 'folder',
                 provider: 'CDNVideoHub',
                 voiceName: vName,
+                _episodes: vItems.map(function (ep) {
+                  return { season: parseInt(ep.season, 10) || 1, episode: parseInt(ep.episode, 10) || 1 };
+                }),
                 title: vName,
                 meta: 'CDNVideoHub · ' + seasonIds.length + ' ' + plural(seasonIds.length, ['сезон', 'сезона', 'сезонов']),
                 probe: function (cb) {
@@ -1499,6 +1521,12 @@
                       var eps = seasonMap[sidSeason].slice().sort(function (a, b) { return (parseInt(a.episode, 10) || 0) - (parseInt(b.episode, 10) || 0); });
                       seasonNodes.push({
                         type: 'folder',
+                        provider: 'CDNVideoHub',
+                        voiceName: vName,
+                        seasonNumber: parseInt(sidSeason, 10) || 1,
+                        _episodes: eps.map(function (ep) {
+                          return { season: parseInt(ep.season, 10) || 1, episode: parseInt(ep.episode, 10) || 1 };
+                        }),
                         title: 'Сезон ' + sidSeason,
                         meta: eps.length + ' ' + plural(eps.length, ['серия', 'серии', 'серий']),
                         load: function (done2) {
@@ -1683,6 +1711,11 @@
                 if (!eps.length) return;
                 root.push({
                   type: 'folder',
+                  provider: 'Collaps',
+                  seasonNumber: parseInt(s.season, 10) || 1,
+                  _episodes: eps.map(function (ep) {
+                    return { season: parseInt(s.season, 10) || 1, episode: parseInt(ep.episode, 10) || 1 };
+                  }),
                   qualities: cq,
                   title: 'Сезон ' + (s.season || '?'),
                   meta: eps.length + ' ' + plural(eps.length, ['серия', 'серии', 'серий']) + ' · Collaps',
@@ -2303,6 +2336,7 @@
       '.sourcehub-item__badge{flex:0 0 auto;font-size:0.75em;font-weight:700;padding:0.22em 0.55em;border-radius:7px;background:rgba(255,255,255,0.14);color:#fff;letter-spacing:0.02em;}',
       '.sourcehub-item__badge--gold{background:linear-gradient(135deg,#e0a84c,#f6d365);color:#211a0a;}',
       '.sourcehub-item__badge--premium{background:linear-gradient(135deg,#7c5cff,#a855f7);color:#fff;}',
+      '.sourcehub-item--continue{border-color:rgba(43,227,165,0.35);background:rgba(43,227,165,0.08);}',
       '.sourcehub-item__arrow{flex:0 0 auto;font-size:1.35em;color:rgba(255,255,255,0.55);line-height:1;}',
       '.sourcehub-item--play .sourcehub-item__arrow{color:#7ff0a8;}',
       '.sourcehub-item--loading{opacity:0.75;}',
@@ -2595,6 +2629,8 @@
       clearScroll();
       updateHeader();
       var list = $('<div class="sourcehub-list"></div>');
+      var contItem = makeContinueItem();
+      if (contItem) list.append(contItem);
       var active = enabledAdapters(ctx.settings);
       active.forEach(function (a) {
         list.append('<div class="sourcehub-skeleton" data-source="' + a.id + '">' +
@@ -2609,7 +2645,12 @@
     function renderResults() {
       clearScroll();
       updateHeader();
+      var contItem = makeContinueItem();
       if (!results.length) {
+        if (contItem) {
+          contItem.css('margin-left', '0.8em').css('margin-right', '0.8em');
+          scroll.append(contItem);
+        }
         var box = $('<div class="sourcehub-empty">' +
           '<div class="sourcehub-empty__title">Нет доступных источников</div>' +
           '<div class="sourcehub-empty__text">' + (errors.length ? 'Ни один источник не дал видео в качестве ' + qualityName(ctx.settings.minQuality) + '+. Подробности — в Настройки → Фильмоскоп → Проверить источники.' : 'Попробуйте повторить поиск или проверьте настройки прокси.') + '</div>' +
@@ -2629,6 +2670,7 @@
         return;
       }
       var listWrap = $('<div class="sourcehub-list"></div>');
+      if (contItem) listWrap.append(contItem);
       results.forEach(function (res) {
         var img = $(
           '<div class="selector sourcehub-item" data-source="' + res.source.id + '">' +
@@ -2716,6 +2758,10 @@
           provider: provider,
           voiceName: name,
           voiceId: id,
+          isEpisode: !!node.isEpisode,
+          season: node.season !== undefined ? node.season : undefined,
+          episode: node.episode !== undefined ? node.episode : undefined,
+          nodeTitle: node.title || '',
           ts: Date.now()
         };
         var keys = Object.keys(all);
@@ -2775,6 +2821,258 @@
       return scored.map(function (x) { return x.node; });
     }
 
+    var resumeBusy = false;
+    function getContinueRecord() {
+      try {
+        var rec = readVoiceMemory()[voiceMemoryKey()];
+        if (rec && rec.provider && typeof rec.isEpisode === 'boolean') return rec;
+      } catch (e) {}
+      return null;
+    }
+    function recordProgress(rec) {
+      if (!rec) return 0;
+      var snap = getTimelineSnapshot();
+      var titles = timelineTitleVariants();
+      var useEp = !!(rec.isEpisode && rec.season !== undefined && rec.episode !== undefined);
+      var sn = useEp ? (parseInt(rec.season, 10) || 1) : 0;
+      var en = useEp ? (parseInt(rec.episode, 10) || 1) : 0;
+      var best = 0;
+      for (var i = 0; i < titles.length; i++) {
+        var hash = useEp
+          ? L.Utils.hash([sn, sn > 10 ? ':' : '', en, titles[i]].join(''))
+          : L.Utils.hash(titles[i]);
+        var r = snap[hash];
+        if (r) {
+          var val = typeof r === 'number' ? r : (parseFloat(r.percent) || 0);
+          if (val > best) best = val;
+          if (best > 0) break;
+        }
+      }
+      return Math.min(100, Math.max(0, best));
+    }
+    function makeContinueItem() {
+      var rec = getContinueRecord();
+      if (!rec) return null;
+      var pct = Math.round(recordProgress(rec));
+      if (pct >= 95) return null;
+      var parts = [];
+      if (rec.isEpisode) {
+        var t = trim(rec.nodeTitle || '');
+        if (!t && rec.episode !== undefined) t = 'Серия ' + rec.episode;
+        parts.push(t || 'Серия');
+      } else {
+        parts.push('Фильм');
+      }
+      if (rec.voiceName) parts.push(rec.voiceName);
+      if (rec.provider) parts.push(rec.provider);
+      if (pct > 0) parts.push('просмотрено ' + pct + '%');
+      var html =
+        '<div class="selector sourcehub-item sourcehub-item--play sourcehub-item--continue">' +
+          '<div class="sourcehub-item__icon" style="background:linear-gradient(135deg,#2be3a5,#2f9bff)">▶</div>' +
+          '<div class="sourcehub-item__body">' +
+            '<div class="sourcehub-item__title">Продолжить просмотр</div>' +
+            '<div class="sourcehub-item__meta">' + escapeHtml(parts.join(' · ')) + '</div>' +
+          '</div>' +
+          (pct > 0 ? '<div class="sourcehub-item__badge">' + pct + '%</div>' : '') +
+          '<div class="sourcehub-item__arrow" style="color:#7ff0a8">▶</div>' +
+        '</div>';
+      var it = $(html);
+      it.on('hover:enter', function () { startContinueWatch(rec, it); });
+      it.on('hover:focus', function (e) { lastFocused = e.target; try { scroll.update($(e.target), true); } catch (err) {} });
+      return it;
+    }
+    function resumeNodeMatches(node, rec) {
+      if (!node || node.type !== 'play') return false;
+      if (rec.provider && node.provider && node.provider !== rec.provider) return false;
+      if (rec.isEpisode) {
+        if (parseInt(node.season, 10) !== parseInt(rec.season, 10)) return false;
+        if (parseInt(node.episode, 10) !== parseInt(rec.episode, 10)) return false;
+      } else if (node.isEpisode) {
+        return false;
+      }
+      if (rec.voiceId && node.voiceId) {
+        if (String(node.voiceId) === String(rec.voiceId)) return true;
+      }
+      if (rec.voiceName && node.voiceName) {
+        return normTitle(node.voiceName) === normTitle(rec.voiceName);
+      }
+      return !rec.voiceName && !rec.voiceId;
+    }
+    function resumeFolderMatches(node, rec) {
+      if (!node || node.type !== 'folder') return false;
+      if (rec.provider && node.provider && node.provider !== rec.provider) return false;
+      if (node.voiceName && (rec.voiceName || rec.voiceId)) {
+        var idMatch = node.voiceId && rec.voiceId && String(node.voiceId) === String(rec.voiceId);
+        var nameMatch = node.voiceName && rec.voiceName && normTitle(node.voiceName) === normTitle(rec.voiceName);
+        if (!idMatch && !nameMatch) return false;
+      }
+      if (rec.isEpisode && node.seasonNumber !== undefined && node.seasonNumber !== null) {
+        if ((parseInt(node.seasonNumber, 10) || 1) !== (parseInt(rec.season, 10) || 1)) return false;
+      }
+      return true;
+    }
+    function findResumeNode(nodes, rec, cb) {
+      if (!nodes || !nodes.length) return cb(null);
+      var i = 0;
+      function next() {
+        if (i >= nodes.length) return cb(null);
+        var n = nodes[i++];
+        if (!n) return next();
+        if (n.type === 'play') {
+          if (resumeNodeMatches(n, rec)) return cb(n);
+          return next();
+        }
+        if (n.type === 'folder') {
+          if (!resumeFolderMatches(n, rec) || typeof n.load !== 'function') return next();
+          n.load(function (err, children) {
+            if (err || !children) return next();
+            findResumeNode(children, rec, function (found) {
+              if (found) return cb(found);
+              next();
+            });
+          });
+          return;
+        }
+        next();
+      }
+      next();
+    }
+    function startContinueWatch(rec, item) {
+      if (!rec || resumeBusy) return;
+      resumeBusy = true;
+      try { if (item) item.addClass('sourcehub-item--loading'); } catch (e) {}
+      try { L.Noty.show('Продолжаю просмотр…'); } catch (e) {}
+      var settled = false;
+      var timer = null;
+      function finish() {
+        if (settled) return;
+        settled = true;
+        resumeBusy = false;
+        if (timer) clearTimeout(timer);
+        try { if (item) item.removeClass('sourcehub-item--loading'); } catch (e) {}
+      }
+      function fail(msg) {
+        finish();
+        try { showErrorModal('Не удалось продолжить просмотр', msg || 'Источник не ответил.'); } catch (e) {}
+      }
+      function findAndPlay() {
+        var adapter = rec.provider === 'HDrezka' ? Rezka :
+          rec.provider === 'CDNVideoHub' ? CDNVideoHub :
+          rec.provider === 'Collaps' ? Collaps :
+          rec.provider === 'AniLibria' ? AniLibria : null;
+        if (!adapter) return fail('Неизвестный источник: ' + rec.provider);
+        timer = setTimeout(function () { if (!settled) fail('Источник не ответил вовремя.'); }, 20000);
+        var existing = null;
+        if (results && results.length) {
+          for (var i = 0; i < results.length; i++) {
+            if (results[i] && results[i].source && results[i].source.name === rec.provider) { existing = results[i]; break; }
+          }
+        }
+        function proceed(err, res) {
+          if (settled) return;
+          if (err || !res || !res.root || !res.root.length) return fail(err ? errorText(err) : 'Источник не нашёл этот фильм.');
+          findResumeNode(res.root, rec, function (node) {
+            if (settled) return;
+            if (!node) return fail('Не нашёл сохранённую озвучку или серию в источнике.');
+            try {
+              node.play(function (e, stream) {
+                if (settled) return;
+                if (e || !stream || !stream.url) return fail(e ? errorText(e) : 'Источник не вернул ссылку.');
+                finish();
+                node._cachedStream = stream;
+                playStream(stream, node, item || null);
+              });
+            } catch (e) { fail(errorText(e)); }
+          });
+        }
+        if (existing) return proceed(null, existing);
+        try { adapter.search(ctx, movie, proceed); } catch (e) { fail(errorText(e)); }
+      }
+      var needIds = rec.provider === 'CDNVideoHub' || rec.provider === 'Collaps';
+      if (needIds && !movie.imdb_id && !movie.kinopoisk_id) {
+        try { enrichMovieId(findAndPlay); } catch (e) { fail(errorText(e)); }
+      } else {
+        findAndPlay();
+      }
+    }
+
+    var timelineSnapCache = null;
+    var timelineSnapTime = 0;
+    function timelineTitleVariants() {
+      var raw = movie.raw || {};
+      var titles = [];
+      [movie.hash_title, raw.original_name, raw.original_title, movie.original_title, raw.title, raw.name, movie.title].forEach(function (t) {
+        if (t && titles.indexOf(t) === -1) titles.push(t);
+      });
+      if (!titles.length) titles.push('');
+      return titles;
+    }
+    function getTimelineSnapshot() {
+      var t = now();
+      if (timelineSnapCache && t - timelineSnapTime < 500) return timelineSnapCache;
+      var snap = {};
+      try {
+        var name = (L.Timeline && typeof L.Timeline.filename === 'function') ? L.Timeline.filename() : 'file_view';
+        var data = L.Storage.get(name, {});
+        if (typeof data === 'string') data = parseJson(data, {});
+        if (data && typeof data === 'object') snap = data;
+      } catch (e) {}
+      timelineSnapCache = snap;
+      timelineSnapTime = t;
+      return snap;
+    }
+    function summarizeEpisodeRefs(refs) {
+      if (!refs || !refs.length) return null;
+      var total = refs.length;
+      var titles = timelineTitleVariants();
+      var snap = getTimelineSnapshot();
+      var hashCache = {};
+      var sum = 0;
+      var watched = 0;
+      for (var i = 0; i < total; i++) {
+        var ref = refs[i];
+        var sn = parseInt(ref.season, 10) || 1;
+        var en = parseInt(ref.episode, 10) || 1;
+        var pct = 0;
+        for (var ti = 0; ti < titles.length; ti++) {
+          var hk = sn + '|' + en + '|' + titles[ti];
+          var hash = hashCache[hk];
+          if (!hash) {
+            hash = L.Utils.hash([sn, sn > 10 ? ':' : '', en, titles[ti]].join(''));
+            hashCache[hk] = hash;
+          }
+          var rec = snap[hash];
+          if (rec) {
+            var val = typeof rec === 'number' ? rec : (parseFloat(rec.percent) || 0);
+            if (val > pct) pct = val;
+            if (pct > 0) break;
+          }
+        }
+        pct = Math.min(100, Math.max(0, pct));
+        sum += pct;
+        if (pct >= 95) watched++;
+      }
+      return {
+        total: total,
+        watched: watched,
+        percent: watched >= total && total > 0 ? 100 : Math.round(sum / total)
+      };
+    }
+    function collectEpisodeRefs(nodes) {
+      var out = [];
+      if (!nodes) return out;
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n) continue;
+        if (n._episodes && n._episodes.length) {
+          for (var j = 0; j < n._episodes.length; j++) out.push(n._episodes[j]);
+        } else if (n.type === 'play' && n.isEpisode && n.season !== undefined && n.episode !== undefined) {
+          out.push({ season: n.season, episode: n.episode });
+        }
+      }
+      return out;
+    }
+
     var LOCK_SVG = '<svg class="sourcehub-lock" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="5" y="10" width="14" height="10" rx="2.2" fill="currentColor"/><path d="M8 10V7.5a4 4 0 118 0V10" stroke="currentColor" stroke-width="2"/></svg>';
 
     function qualityBadgesHtml(quals) {
@@ -2817,6 +3115,7 @@
     }
 
     function setNodeTimeline(node, mode) {
+      timelineSnapCache = null;
       var view = node.timeline || timelineViewForNode(node);
       if (!view || !view.hash) return;
       if (mode === 'clear') {
@@ -2918,12 +3217,18 @@
       var badge = node.badge || (node.quality ? qualityName(node.quality) : '');
       var icon = isFolder ? '›' : '▶';
       var view = isFolder ? null : timelineViewForNode(node);
+      var summary = isFolder ? summarizeEpisodeRefs(node._episodes) : null;
       var progressMeta = '';
       var progressHtml = '';
       if (view && view.percent > 0) {
         var pct = Math.min(100, Math.max(0, view.percent));
         progressMeta = ' · ' + (pct >= 95 ? 'просмотрено' : ('просмотрено ' + Math.round(pct) + '%'));
         progressHtml = '<div class="sourcehub-item__progress" style="width:' + pct + '%"></div>';
+      } else if (summary && (summary.percent > 0 || summary.watched > 0)) {
+        var spct = Math.min(100, Math.max(0, summary.percent));
+        if (summary.watched >= summary.total) progressMeta = ' · просмотрено';
+        else progressMeta = ' · просмотрено ' + summary.watched + ' из ' + summary.total;
+        progressHtml = '<div class="sourcehub-item__progress" style="width:' + spct + '%"></div>';
       }
       var metaText = (node.meta || '') + progressMeta;
       var qualsHtml = '';
@@ -3051,6 +3356,8 @@
         }
         current.loading = false;
         current.nodes = children;
+        var childRefs = collectEpisodeRefs(children);
+        if (childRefs.length) node._episodes = childRefs;
         renderNodesScreen();
       });
     }
