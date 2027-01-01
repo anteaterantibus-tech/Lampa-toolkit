@@ -3406,7 +3406,7 @@
   // Poster quality badges (Lampa cards)
   // =========================================================================
 
-  var CARD_QUALITY_CACHE_KEY = 'sourcehub_card_quality_cache_v1';
+  var CARD_QUALITY_CACHE_KEY = 'sourcehub_card_quality_cache_v2';
   var CARD_QUALITY_TTL = 24 * 60 * 60 * 1000;
   var CARD_QUALITY_NEGATIVE_TTL = 2 * 60 * 60 * 1000;
 
