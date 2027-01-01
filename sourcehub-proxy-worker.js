@@ -366,6 +366,18 @@ function rewritePlaylist(text, baseUrl, origin, token) {
   return out.join('\n');
 }
 
+async function fetchTextWithTimeout(target, options, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 8000);
+  try {
+    const res = await fetch(target, Object.assign({}, options || {}, { signal: ctrl.signal }));
+    const text = await res.text();
+    return { res, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleHls(request, url, env) {
   const target = url.searchParams.get('u');
   if (!target || !/^https?:\/\//i.test(target)) return json({ ok: false, error: 'bad_url' }, 400);
@@ -374,22 +386,47 @@ async function handleHls(request, url, env) {
   const range = request.headers.get('Range');
   if (range) headers['Range'] = range;
 
-  let res;
-  try {
-    res = await fetch(target, { method: 'GET', headers, redirect: 'follow' });
-  } catch (e) {
-    return json({ ok: false, error: String(e && e.message || e || 'fetch_failed') }, 502);
-  }
-
-  const finalUrl = res.url || target;
-  const contentType = res.headers.get('content-type') || '';
-  const isPlaylist = /mpegurl|m3u8/i.test(contentType) || /\.m3u8(\?|$)/i.test(target);
+  const targetIsPlaylist = /\.m3u8(\?|$)/i.test(target);
   // no-transform prevents Cloudflare from Brotli-compressing the playlist:
   // native TV HLS players (LG/webOS, etc.) cannot decode content-encoding: br.
   const common = Object.assign({ 'Cache-Control': 'no-store, no-transform' }, corsHeaders());
 
+  if (targetIsPlaylist) {
+    let res, text;
+    try {
+      const out = await fetchTextWithTimeout(target, { method: 'GET', headers, redirect: 'follow' }, 7000);
+      res = out.res;
+      text = out.text;
+    } catch (e) {
+      return json({ ok: false, error: String(e && e.message || e || 'fetch_failed') }, 502);
+    }
+    const finalUrl = res.url || target;
+    const origin = new URL(request.url).origin;
+    const token = url.searchParams.get('token') || '';
+    const rewritten = rewritePlaylist(text, finalUrl, origin, token);
+    return new Response(rewritten, {
+      status: res.status,
+      headers: Object.assign({ 'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8' }, common)
+    });
+  }
+
+  let res;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000);
+    try {
+      res = await fetch(target, { method: 'GET', headers, redirect: 'follow', signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (e) {
+    return json({ ok: false, error: String(e && e.message || e || 'fetch_failed') }, 502);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  const isPlaylist = /mpegurl|m3u8/i.test(contentType);
   if (isPlaylist) {
     const text = await res.text();
+    const finalUrl = res.url || target;
     const origin = new URL(request.url).origin;
     const token = url.searchParams.get('token') || '';
     const rewritten = rewritePlaylist(text, finalUrl, origin, token);
@@ -560,6 +597,15 @@ async function readFirstBytes(res, limit) {
 }
 
 async function handleProbe(url) {
+  return Promise.race([
+    handleProbeInner(url),
+    new Promise(function (resolve) {
+      setTimeout(function () { resolve(json({ ok: false, error: 'probe_timeout' }, 502)); }, 5000);
+    })
+  ]);
+}
+
+async function handleProbeInner(url) {
   const target = url.searchParams.get('u');
   if (!target || !/^https?:\/\//i.test(target)) return json({ ok: false, error: 'bad_url' }, 400);
   try {
@@ -620,7 +666,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 5 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 6 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);

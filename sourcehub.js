@@ -419,7 +419,7 @@
     if (proxy) {
       var probeUrl = proxy + '/probe?u=' + encodeURIComponent(hlsUrl);
       if (ctx.settings.token) probeUrl += '&token=' + encodeURIComponent(ctx.settings.token);
-      rawTransport('GET', probeUrl, {}, null, 15000, false, function (err, res) {
+      rawTransport('GET', probeUrl, {}, null, 3000, false, function (err, res) {
         if (!err && res && res.status === 200) {
           var j = parseJson(res.text, null);
           if (j && j.ok && j.quality) {
@@ -1102,6 +1102,8 @@
             return {
               type: 'play',
               provider: 'HDrezka',
+              voiceName: voice.name || '',
+              voiceId: voice.id || '',
               title: voice.name || 'Смотреть',
               meta: 'HDrezka · фильм',
               kind: 'play',
@@ -1123,6 +1125,8 @@
             return {
               type: 'play',
               provider: 'HDrezka',
+              voiceName: voice.name || '',
+              voiceId: voice.id || '',
               isEpisode: true,
               season: sn,
               episode: en,
@@ -1188,6 +1192,9 @@
                   var episodesCache = (v === 0 && probeEpisodes) ? probeEpisodes : null;
                   result.root.push({
                     type: 'folder',
+                    provider: 'HDrezka',
+                    voiceName: voice.name || '',
+                    voiceId: voice.id || '',
                     title: voice.name || 'Озвучка',
                     meta: 'HDrezka · озвучка',
                     load: function (done) { seasonsForVoice(voice, episodesCache, done); },
@@ -1408,6 +1415,8 @@
           return {
             type: 'play',
             provider: 'CDNVideoHub',
+            voiceName: voiceName(it),
+            voiceId: it.voiceId || it.voiceStudio || '',
             title: voiceName(it),
             meta: extraMeta ? extraMeta + ' · CDNVideoHub' : 'CDNVideoHub',
             play: function (done) { resolveMovieStream(ctx, it, vt, minQuality, done); }
@@ -1460,6 +1469,8 @@
               seasonIds.sort(function (a, b) { return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0); });
               root.push({
                 type: 'folder',
+                provider: 'CDNVideoHub',
+                voiceName: vName,
                 title: vName,
                 meta: 'CDNVideoHub · ' + seasonIds.length + ' ' + plural(seasonIds.length, ['сезон', 'сезона', 'сезонов']),
                 probe: function (cb) {
@@ -1485,6 +1496,7 @@
                             nodes.push({
                               type: 'play',
                               provider: 'CDNVideoHub',
+                              voiceName: vName,
                               isEpisode: true,
                               season: parseInt(ep.season, 10) || 1,
                               episode: parseInt(ep.episode, 10) || 1,
@@ -2661,6 +2673,68 @@
       } catch (e) { return null; }
     }
 
+    function voiceMemoryKey() {
+      var raw = movie.raw || {};
+      var src = String(raw.source || 'tmdb');
+      if (movie.id) return src + ':' + movie.id;
+      return 't:' + normTitle(movie.hash_title || movie.title || '') + ':' + (movie.year || 0);
+    }
+    function readVoiceMemory() {
+      try {
+        var v = L.Storage.get('sourcehub_voice_memory', {});
+        if (typeof v === 'string') v = parseJson(v, {});
+        return v && typeof v === 'object' ? v : {};
+      } catch (e) { return {}; }
+    }
+    function rememberPlayedVoice(node) {
+      if (!node) return;
+      var name = trim(node.voiceName || '');
+      var id = node.voiceId !== undefined && node.voiceId !== null ? trim(String(node.voiceId)) : '';
+      if (!name && !id) return;
+      try {
+        var all = readVoiceMemory();
+        all[voiceMemoryKey()] = {
+          provider: node.provider || '',
+          voiceName: name,
+          voiceId: id,
+          ts: Date.now()
+        };
+        var keys = Object.keys(all);
+        if (keys.length > 400) {
+          keys.sort(function (a, b) { return ((all[a] && all[a].ts) || 0) - ((all[b] && all[b].ts) || 0); });
+          keys.slice(0, keys.length - 400).forEach(function (k) { delete all[k]; });
+        }
+        L.Storage.set('sourcehub_voice_memory', all);
+      } catch (e) {}
+    }
+    function voiceMatchScore(node, rec) {
+      if (!node || !rec) return 0;
+      var nName = normTitle(node.voiceName || '');
+      var rName = normTitle(rec.voiceName || '');
+      var nId = node.voiceId !== undefined && node.voiceId !== null ? String(node.voiceId) : '';
+      var rId = rec.voiceId ? String(rec.voiceId) : '';
+      var providerMatch = !rec.provider || node.provider === rec.provider;
+      if (nId && rId && nId === rId && providerMatch) return 3;
+      if (nName && rName && nName === rName && providerMatch) return 2;
+      if (nName && rName && nName === rName) return 1;
+      return 0;
+    }
+    function orderNodesByVoice(nodes) {
+      if (!nodes || nodes.length < 2) return nodes;
+      var rec = null;
+      try { rec = readVoiceMemory()[voiceMemoryKey()] || null; } catch (e) {}
+      if (!rec) return nodes;
+      var scored = [];
+      for (var i = 0; i < nodes.length; i++) {
+        scored.push({ node: nodes[i], index: i, score: voiceMatchScore(nodes[i], rec) });
+      }
+      var any = false;
+      for (var s = 0; s < scored.length; s++) if (scored[s].score > 0) { any = true; break; }
+      if (!any) return nodes;
+      scored.sort(function (a, b) { return b.score - a.score || a.index - b.index; });
+      return scored.map(function (x) { return x.node; });
+    }
+
     var LOCK_SVG = '<svg class="sourcehub-lock" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="5" y="10" width="14" height="10" rx="2.2" fill="currentColor"/><path d="M8 10V7.5a4 4 0 118 0V10" stroke="currentColor" stroke-width="2"/></svg>';
 
     function qualityBadgesHtml(quals) {
@@ -2854,7 +2928,7 @@
         refreshFocus();
         return;
       }
-      var nodes = screen.nodes || [];
+      var nodes = orderNodesByVoice(screen.nodes || []);
       if (!nodes.length) {
         listWrap.append('<div class="sourcehub-empty"><div class="sourcehub-empty__title">Пусто</div><div class="sourcehub-empty__text">В этом разделе нет видео.</div></div>');
       }
@@ -3023,6 +3097,7 @@
     }
 
     function playStream(stream, node, item) {
+      try { rememberPlayedVoice(node); } catch (e) {}
       try {
         if (movie.raw && movie.raw.id && L.Favorite && L.Favorite.add) L.Favorite.add('history', movie.raw, 100);
       } catch (e) {}
