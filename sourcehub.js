@@ -463,7 +463,7 @@
       if (!segLine) return cb(null);
       var segUrl;
       try { segUrl = new URL(segLine, hlsUrl).href; } catch (e) { return cb(null); }
-      rawBinaryTransport(segUrl, { Range: 'bytes=0-131071' }, 15000, function (e2, r2) {
+      rawBinaryTransport(segUrl, { Range: 'bytes=0-32767' }, 15000, function (e2, r2) {
         if (e2 || !r2 || (r2.status !== 200 && r2.status !== 206) || !r2.data || !r2.data.length) return cb(null);
         var dim = parseTsVideoResolution(r2.data);
         if (!dim) return cb(null);
@@ -658,7 +658,7 @@
       }, function (err, res) {
         if (err) return cb(err);
         var j = parseJson(res.text, null);
-        if (j && j.success) return cb(null);
+        if (j && j.success) { filmPageCache = {}; return cb(null); }
         var msg = j && j.message ? (typeof j.message === 'string' ? j.message : (j.message.email || j.message.login || JSON.stringify(j.message))) : ('HTTP ' + res.status);
         cb(Err('rezka_login', 'Вход HDrezka не удался: ' + msg));
       });
@@ -759,10 +759,38 @@
         voices: voices
       };
     }
-    function findFilm(ctx, host, movie, cb) {
+    var filmCache = {};
+    var filmPageCache = {};
+    function episodesCacheGet(ctx, filmId, voiceId) {
+      try {
+        var all = ctx.get('sourcehub_rezka_episodes_cache', {}) || {};
+        var rec = all[filmId + ':' + voiceId];
+        if (rec && rec.ts && now() - rec.ts < 15 * 60 * 1000 && rec.seasons) return rec.seasons;
+      } catch (e) {}
+      return null;
+    }
+    function episodesCacheSet(ctx, filmId, voiceId, seasons) {
+      try {
+        var all = ctx.get('sourcehub_rezka_episodes_cache', {}) || {};
+        all[filmId + ':' + voiceId] = { ts: now(), seasons: seasons };
+        var keys = Object.keys(all);
+        if (keys.length > 60) {
+          keys.sort(function (a, b) { return ((all[a] && all[a].ts) || 0) - ((all[b] && all[b].ts) || 0); });
+          keys.slice(0, keys.length - 60).forEach(function (k) { delete all[k]; });
+        }
+        ctx.set('sourcehub_rezka_episodes_cache', all);
+      } catch (e) {}
+    }
+
+    function findFilm(ctx, host, movie, cb, skipCache) {
       var title = movie.title || movie.name || movie.original_title || movie.original_name || '';
       if (!title) return cb(null, null);
       var query = cleanTitle(title);
+      var cacheKey = normTitle(query) + '|' + (parseInt(String(movie.year || movie.release_date || movie.first_air_date || '').slice(0, 4), 10) || 0);
+      if (!skipCache) {
+        var cachedFilm = filmCache[host + '|' + cacheKey];
+        if (cachedFilm && now() - cachedFilm.ts < 30 * 60 * 1000) return cb(null, { link: cachedFilm.link });
+      }
       var origTitles = [];
       if (movie.original_title) origTitles.push(movie.original_title);
       if (movie.original_name) origTitles.push(movie.original_name);
@@ -815,6 +843,7 @@
           if (score > 0 && (!best || score > best.score)) best = it;
         }
         if (!best) return cb(null, null);
+        if (!skipCache) filmCache[host + '|' + cacheKey] = { link: best.link, ts: now() };
         cb(null, best);
       });
     }
@@ -1014,6 +1043,8 @@
       });
     }
     function getEpisodes(ctx, host, ex, voice, cb) {
+      var cachedEpisodes = episodesCacheGet(ctx, ex.filmId, voice.id);
+      if (cachedEpisodes) return cb(null, cachedEpisodes);
       var body = 'id=' + encodeURIComponent(ex.filmId) +
         '&translator_id=' + encodeURIComponent(voice.id) +
         '&favs=' + encodeURIComponent(ex.favs || '') +
@@ -1060,6 +1091,7 @@
         }
         // Sort seasons numerically if possible
         seasons.sort(function (a, b) { return (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0); });
+        episodesCacheSet(ctx, ex.filmId, voice.id, seasons);
         cb(null, seasons);
       });
     }
@@ -1094,7 +1126,7 @@
       findFilm(ctx, host, movie, function (err, found) {
         if (err) return cb(err);
         if (!found) return cb(null, null);
-        getAuthorizedPage(ctx, host, found.link, function (err2, html) {
+        function handlePage(err2, html) {
           if (err2) return cb(err2);
           var ex = parsePage(html);
           if (!ex) return cb(null, null);
@@ -1237,11 +1269,19 @@
                         if (!firstEp) return cb(null, null);
                         getSeriesStream(ctx, host, ex, voice, firstSeason.id, firstEp.id, minQuality, cb);
                       }
+                      var cachedFirst = probeCache['s:' + voice.id + ':1:1'];
+                      if (cachedFirst && now() - cachedFirst.ts < 20 * 60 * 1000) return cb(null, cachedFirst.stream);
                       if (episodesCache && episodesCache.length) return runProbe(episodesCache);
-                      getEpisodes(ctx, host, ex, voice, function (e, seasons) {
-                        if (e) return cb(e);
-                        if (!seasons || !seasons.length) return cb(null, null);
-                        runProbe(seasons);
+                      getSeriesStream(ctx, host, ex, voice, '1', '1', minQuality, function (e0, st0) {
+                        if (!e0 && st0) {
+                          probeCache['s:' + voice.id + ':1:1'] = { ts: now(), stream: st0 };
+                          return cb(null, st0);
+                        }
+                        getEpisodes(ctx, host, ex, voice, function (e, seasons) {
+                          if (e) return cb(e);
+                          if (!seasons || !seasons.length) return cb(null, null);
+                          runProbe(seasons);
+                        });
                       });
                     }
                   });
@@ -1270,36 +1310,59 @@
           function tryProbeSeries(voiceIndex) {
             if (voiceIndex >= ex.voices.length) return cb(null, null);
             var voice = ex.voices[voiceIndex];
-            getEpisodes(ctx, host, ex, voice, function (e, seasons) {
-              if (e) return cb(e);
-              if (!seasons || !seasons.length) {
-                if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
-                return cb(null, null);
+            getSeriesStream(ctx, host, ex, voice, '1', '1', minQuality, function (eDirect, streamDirect) {
+              if (!eDirect && streamDirect) {
+                probeCache['s:' + voice.id + ':1:1'] = { ts: now(), stream: streamDirect };
+                finish(streamDirect);
+                return;
               }
-              var firstSeason = null, firstEp = null;
-              for (var i = 0; i < seasons.length && !firstEp; i++) {
-                if (seasons[i].episodes && seasons[i].episodes.length) { firstSeason = seasons[i]; firstEp = seasons[i].episodes[0]; }
-              }
-              if (!firstEp) {
-                if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
-                return cb(null, null);
-              }
-              getSeriesStream(ctx, host, ex, voice, firstSeason.id, firstEp.id, minQuality, function (e2, stream) {
-                if (e2) {
-                  if (e2.code === 'rezka_low_quality' || e2.code === 'rezka_no_video' || e2.code === 'rezka_no_stream') {
-                    if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
-                    return cb(null, null);
-                  }
-                  return cb(e2);
+              getEpisodes(ctx, host, ex, voice, function (e, seasons) {
+                if (e) return cb(e);
+                if (!seasons || !seasons.length) {
+                  if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
+                  return cb(null, null);
                 }
-                probeEpisodes = seasons;
-                probeCache['s:' + voice.id + ':' + firstSeason.id + ':' + firstEp.id] = { ts: now(), stream: stream };
-                finish(stream);
+                var firstSeason = null, firstEp = null;
+                for (var i = 0; i < seasons.length && !firstEp; i++) {
+                  if (seasons[i].episodes && seasons[i].episodes.length) { firstSeason = seasons[i]; firstEp = seasons[i].episodes[0]; }
+                }
+                if (!firstEp) {
+                  if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
+                  return cb(null, null);
+                }
+                getSeriesStream(ctx, host, ex, voice, firstSeason.id, firstEp.id, minQuality, function (e2, stream) {
+                  if (e2) {
+                    if (e2.code === 'rezka_low_quality' || e2.code === 'rezka_no_video' || e2.code === 'rezka_no_stream') {
+                      if (voiceIndex + 1 < ex.voices.length) return tryProbeSeries(voiceIndex + 1);
+                      return cb(null, null);
+                    }
+                    return cb(e2);
+                  }
+                  probeEpisodes = seasons;
+                  probeCache['s:' + voice.id + ':' + firstSeason.id + ':' + firstEp.id] = { ts: now(), stream: stream };
+                  finish(stream);
+                });
               });
             });
           }
           if (!ex.isSeries) tryProbeMovie(0);
           else tryProbeSeries(0);
+        }
+        var pageKey = host + '|' + found.link;
+        var cachedPage = filmPageCache[pageKey];
+        if (cachedPage && now() - cachedPage.ts < 15 * 60 * 1000) {
+          return handlePage(null, cachedPage.html);
+        }
+        getAuthorizedPage(ctx, host, found.link, function (err2, html) {
+          if (!err2 && html) {
+            filmPageCache[pageKey] = { ts: now(), html: html };
+            var pkeys = Object.keys(filmPageCache);
+            if (pkeys.length > 12) {
+              pkeys.sort(function (a, b) { return (filmPageCache[a].ts || 0) - (filmPageCache[b].ts || 0); });
+              delete filmPageCache[pkeys[0]];
+            }
+          }
+          handlePage(err2, html);
         });
       });
     }
@@ -1313,11 +1376,15 @@
 
     function health(ctx, cb) {
       var t0 = now();
-      search(ctx, { title: 'Интерстеллар', original_title: 'Interstellar', year: 2014 }, function (err, res) {
+      var pr = proxyRequired(ctx);
+      if (pr) return cb({ ok: false, message: errorText(pr), latency: 0 });
+      var host = hostOf(ctx);
+      // Lightweight check: just make sure the mirror search answers (no page/stream/probe).
+      findFilm(ctx, host, { title: 'Интерстеллар', original_title: 'Interstellar', year: 2014 }, function (err, found) {
         if (err) return cb({ ok: false, message: errorText(err), latency: now() - t0 });
-        if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден или нет 1080p+', latency: now() - t0 });
-        cb({ ok: true, message: 'Вход выполнен, доступно ' + qualityName(res.qualityMax || 1080), latency: now() - t0 });
-      });
+        if (!found) return cb({ ok: false, message: 'Поиск HDrezka не дал результатов', latency: now() - t0 });
+        cb({ ok: true, message: 'Поиск HDrezka доступен', latency: now() - t0 });
+      }, true);
     }
 
     return {
@@ -3582,6 +3649,7 @@
           status = results.length ? 'results' : 'empty';
           if (stack.length === 0) renderResults();
           else updateHeader();
+          setTimeout(function () { if (!destroyed) { try { initHealth(); } catch (e) {} } }, 1200);
         } else {
           updateHeader();
         }
@@ -3612,7 +3680,6 @@
 
     this.initialize = function () {
       injectStyles();
-      initHealth();
       try { files.appendFiles(scroll.render()); } catch (e) {}
       try { files.appendHead(header); } catch (e) {}
       try { scroll.body().addClass('torrent-list sourcehub-scroll'); } catch (e) {}

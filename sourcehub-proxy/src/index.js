@@ -644,11 +644,11 @@ async function handleProbeInner(url) {
     if (!segLine) return json({ ok: false, error: 'no_segment' }, 502);
     const segUrl = new URL(segLine, plUrl).href;
     const sr = await fetch(segUrl, {
-      headers: { 'User-Agent': DEFAULT_UA, 'Accept': '*/*', 'Range': 'bytes=0-131071' },
+      headers: { 'User-Agent': DEFAULT_UA, 'Accept': '*/*', 'Range': 'bytes=0-32767' },
       redirect: 'follow'
     });
     if (!sr.ok && sr.status !== 206) return json({ ok: false, error: 'seg_http_' + sr.status }, 502);
-    const buf = await readFirstBytes(sr, 131072);
+    const buf = await readFirstBytes(sr, 32768);
     const dim = parseTsVideoResolution(buf);
     if (!dim) return json({ ok: false, error: 'no_sps' }, 502);
     const quality = resolutionQuality(dim.width, dim.height);
@@ -666,7 +666,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 6 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 7 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
