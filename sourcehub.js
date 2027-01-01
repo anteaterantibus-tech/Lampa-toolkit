@@ -9,7 +9,6 @@
   var VERSION = '1.0.0';
   var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
   var REZKA_DEFAULT_MIRROR = 'https://rezka.fi';
-  var DEFAULT_PROXY = 'https://sourcehub-proxy.anteaterantibus.workers.dev';
   var REZKA_VOID_HOST = 'https://b1.loftfilm3.link/';
 
   // =========================================================================
@@ -1675,7 +1674,7 @@
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
     return {
-      proxy: savedProxy || DEFAULT_PROXY,
+      proxy: savedProxy,
       token: trim(str('sourcehub_proxy_token', '')),
       minQuality: parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -1744,6 +1743,13 @@
       '.sourcehub-item__title{font-size:1.05em;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-item__meta{font-size:0.8em;color:rgba(255,255,255,0.54);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-item__qualities{display:flex;flex-wrap:wrap;gap:0.3em;margin-top:0.28em;}',
+      '.sourcehub-healthbar{display:flex;flex-wrap:wrap;align-items:center;gap:0.4em;min-height:1.65em;margin-top:0.25em;}',
+      '.sourcehub-healthchip{display:inline-flex;align-items:center;gap:0.35em;font-size:0.74em;padding:0.14em 0.55em;border-radius:999px;background:rgba(255,255,255,0.07);color:rgba(255,255,255,0.8);white-space:nowrap;}',
+      '.sourcehub-healthchip--ok{background:rgba(74,222,128,0.10);color:#b9f6ca;}',
+      '.sourcehub-healthchip--bad{background:rgba(255,107,107,0.12);color:#ffb0b0;}',
+      '.sourcehub-healthchip--off{opacity:0.45;}',
+      '.sourcehub-healthchip__name{font-weight:600;}',
+      '.sourcehub-healthchip__lat{opacity:0.65;}',
       '.sourcehub-q{display:inline-flex;align-items:center;gap:0.22em;font-size:0.7em;font-weight:600;line-height:1.3;padding:0.1em 0.45em;border-radius:5px;background:rgba(147,197,253,0.14);color:#bfdbfe;letter-spacing:0.01em;}',
       '.sourcehub-q--paid{background:rgba(246,211,101,0.16);color:#f6d365;}',
       '.sourcehub-q--wait{background:rgba(255,255,255,0.07);color:rgba(255,255,255,0.4);font-weight:500;}',
@@ -1835,6 +1841,7 @@
     function runCheck() {
       var ctx = createBrowserContext();
       healthCheck(ctx, { all: true }, function (res) {
+        try { L.Storage.set('sourcehub_health_cache', { ts: Date.now(), results: res }); } catch (e) {}
         var items = '';
         var order = ['rezka', 'cdnvideohub', 'collaps', 'anilibria'];
         order.forEach(function (id) {
@@ -1895,6 +1902,8 @@
     var pendingRequests = [];
     var probeQueue = [];
     var activeProbes = 0;
+    var healthState = null;
+    var healthLoading = false;
 
     function makeCtxRequest(url, opts, cb) {
       // cancellable wrapper (we don't abort XHR, just ignore stale responses)
@@ -1928,8 +1937,55 @@
           '</div>' +
           '<div class="sourcehub-head__sub">' + sub + '</div>' +
         '</div>' +
+        '<div class="sourcehub-healthbar">' + healthBarHtml() + '</div>' +
         (stack.length > 1 ? '<div class="sourcehub-head__sub">' + escapeHtml(stack.map(function (s) { return s.title; }).join('  ›  ')) + '</div>' : '')
       );
+    }
+
+    function healthBarHtml() {
+      if (!healthState) {
+        if (healthLoading) return '<span class="sourcehub-healthchip"><span class="sourcehub-dot"></span>Проверяем источники…</span>';
+        return '';
+      }
+      var order = [['rezka', 'HDrezka'], ['cdnvideohub', 'CDNVideoHub'], ['collaps', 'Collaps'], ['anilibria', 'AniLibria']];
+      var parts = [];
+      var en = ctx.settings.enabled || {};
+      for (var i = 0; i < order.length; i++) {
+        var id = order[i][0], name = order[i][1];
+        if (en[id] === false) {
+          parts.push('<span class="sourcehub-healthchip sourcehub-healthchip--off"><span class="sourcehub-dot"></span><span class="sourcehub-healthchip__name">' + name + '</span><span class="sourcehub-healthchip__lat">выкл</span></span>');
+          continue;
+        }
+        var r = healthState[id];
+        if (!r) continue;
+        var ok = !!r.ok;
+        var lat = r.latency ? ((r.latency / 1000).toFixed(1) + ' с') : '';
+        parts.push('<span class="sourcehub-healthchip ' + (ok ? 'sourcehub-healthchip--ok' : 'sourcehub-healthchip--bad') + '" title="' + escapeHtml(r.message || '') + '">' +
+          '<span class="sourcehub-dot ' + (ok ? 'sourcehub-dot--ok' : 'sourcehub-dot--bad') + '"></span>' +
+          '<span class="sourcehub-healthchip__name">' + escapeHtml(name) + '</span>' +
+          '<span class="sourcehub-healthchip__lat">' + (ok ? escapeHtml(lat) : 'ошибка') + '</span></span>');
+      }
+      return parts.join('');
+    }
+
+    function initHealth() {
+      try {
+        var cached = ctx.get('sourcehub_health_cache', null);
+        if (cached && cached.results) {
+          healthState = cached.results;
+          if (Date.now() - (cached.ts || 0) < 5 * 60 * 1000) return;
+        }
+      } catch (e) {}
+      if (healthLoading) return;
+      healthLoading = true;
+      var hctx = createBrowserContext();
+      healthCheck(hctx, { all: true }, function (res) {
+        if (destroyed) return;
+        healthLoading = false;
+        healthState = res;
+        try { ctx.set('sourcehub_health_cache', { ts: Date.now(), results: res }); } catch (e) {}
+        updateHeader();
+      });
     }
 
     function pluralRu(n, forms) {
@@ -2001,7 +2057,7 @@
       if (!results.length) {
         var box = $('<div class="sourcehub-empty">' +
           '<div class="sourcehub-empty__title">Нет доступных источников</div>' +
-          '<div class="sourcehub-empty__text">' + (errors.length ? 'Ни один источник не дал видео в качестве ' + qualityName(ctx.settings.minQuality) + '+. Подробности — в проверке источников.' : 'Попробуйте повторить поиск или проверьте настройки прокси.') + '</div>' +
+          '<div class="sourcehub-empty__text">' + (errors.length ? 'Ни один источник не дал видео в качестве ' + qualityName(ctx.settings.minQuality) + '+. Подробности — в Настройки → Фильмоскоп → Проверить источники.' : 'Попробуйте повторить поиск или проверьте настройки прокси.') + '</div>' +
           '</div>');
         scroll.append(box);
         var retry = makeItem(
@@ -2014,15 +2070,6 @@
         );
         // append retry inside list container for padding
         retry.css('margin-left', '0.8em').css('margin-right', '0.8em');
-        var diag0 = makeItem(
-          '<div class="selector sourcehub-item">' +
-            '<div class="sourcehub-item__icon" style="background:#64748b">?</div>' +
-            '<div class="sourcehub-item__body"><div class="sourcehub-item__title">Проверка источников</div><div class="sourcehub-item__meta">Показать состояние и ошибки</div></div>' +
-            '<div class="sourcehub-item__arrow">›</div>' +
-          '</div>',
-          function () { showDiagnosticsModal(); }
-        );
-        diag0.css('margin-left', '0.8em').css('margin-right', '0.8em');
         refreshFocus();
         return;
       }
@@ -2045,16 +2092,6 @@
         img.on('hover:focus', function (e) { lastFocused = e.target; try { scroll.update($(e.target), true); } catch (err) {} });
         listWrap.append(img);
       });
-      var diag = $(
-        '<div class="selector sourcehub-item" style="margin-top:0.9em">' +
-          '<div class="sourcehub-item__icon" style="background:#475569">?</div>' +
-          '<div class="sourcehub-item__body"><div class="sourcehub-item__title">Проверка источников</div><div class="sourcehub-item__meta">Состояние, ошибки, прокси</div></div>' +
-          '<div class="sourcehub-item__arrow">›</div>' +
-        '</div>'
-      );
-      diag.on('hover:enter', function () { showDiagnosticsModal(); });
-      diag.on('hover:focus', function (e) { lastFocused = e.target; try { scroll.update($(e.target), true); } catch (err) {} });
-      listWrap.append(diag);
       scroll.append(listWrap);
       refreshFocus();
     }
@@ -2466,6 +2503,7 @@
 
     this.initialize = function () {
       injectStyles();
+      initHealth();
       try { files.appendFiles(scroll.render()); } catch (e) {}
       try { files.appendHead(header); } catch (e) {}
       try { scroll.body().addClass('torrent-list sourcehub-scroll'); } catch (e) {}
@@ -2537,8 +2575,8 @@
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
-        param: { name: 'sourcehub_proxy', placeholder: 'https://sourcehub-proxy.anteaterantibus.workers.dev', type: 'input', values: '', 'default': DEFAULT_PROXY },
-        field: { name: 'Прокси', description: 'Уже указан рабочий прокси — менять не нужно. Нужен для HDrezka и CDNVideoHub.' }
+        param: { name: 'sourcehub_proxy', placeholder: 'https://ваш-worker.workers.dev или http://192.168.1.10:8787', type: 'input', values: '', 'default': '' },
+        field: { name: 'Прокси', description: 'Вставьте адрес своего прокси (Worker или локальный SourceHub-Proxy). Нужен для HDrezka и CDNVideoHub.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
