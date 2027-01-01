@@ -2991,6 +2991,7 @@
         if (n === currentNode) { playlist.push(currentPlay); return; }
         var cell = {
           title: n.title || 'Серия',
+          hls_type: 'hlsjs',
           timeline: n.timeline || timelineViewForNode(n) || undefined
         };
         cell.url = function (call) {
@@ -3030,6 +3031,7 @@
         quality: stream.quality || undefined,
         title: stream.title || node.title || movie.title,
         subtitles: stream.subtitles || false,
+        hls_type: 'hlsjs',
         timeline: node.timeline || timelineViewForNode(node) || undefined
       };
       if (stream.provider) play.provider = stream.provider;
