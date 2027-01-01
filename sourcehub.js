@@ -2853,8 +2853,17 @@
     function makeContinueItem() {
       var rec = getContinueRecord();
       if (!rec) return null;
+      var target = rec;
       var pct = Math.round(recordProgress(rec));
-      if (pct >= 95) return null;
+      if (rec.isEpisode && pct >= 95) {
+        var nextEp = (parseInt(rec.episode, 10) || 1) + 1;
+        target = extend({}, rec, { episode: nextEp, nodeTitle: 'Серия ' + nextEp });
+        pct = Math.round(recordProgress(target));
+        if (pct >= 95) return null;
+      } else if (!rec.isEpisode && pct >= 95) {
+        return null;
+      }
+      rec = target;
       var parts = [];
       if (rec.isEpisode) {
         var t = trim(rec.nodeTitle || '');
