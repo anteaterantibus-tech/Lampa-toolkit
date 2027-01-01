@@ -1679,13 +1679,18 @@
 
   var L = global.Lampa;
 
+  function isAndroidDevice() {
+    try { return !!(L.Platform && L.Platform.is && L.Platform.is('android')); } catch (e) { return false; }
+  }
+
   function getBrowserSettings() {
     var st = L.Storage;
     function str(key, def) { var v = st.get(key, def); return v === undefined || v === null ? def : String(v); }
     var en = {
       rezka: boolVal(st.get('sourcehub_enable_rezka', true), true),
       cdnvideohub: boolVal(st.get('sourcehub_enable_cdnvideohub', true), true),
-      collaps: boolVal(st.get('sourcehub_enable_collaps', true), true),
+      // Collaps is DASH/VP9/AV1; Android TV players usually hang on it.
+      collaps: boolVal(st.get('sourcehub_enable_collaps', true), true) && !isAndroidDevice(),
       anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
@@ -2671,7 +2676,7 @@
       L.SettingsApi.addParam({
         component: 'sourcehub',
         param: { name: 'sourcehub_enable_collaps', type: 'trigger', 'default': true },
-        field: { name: 'Включить Collaps (DASH)' }
+        field: { name: 'Включить Collaps (DASH)', description: 'На Android-приставках отключается автоматически — плеер не тянет DASH/VP9.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
