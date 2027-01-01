@@ -3229,6 +3229,17 @@
         if (summary.watched >= summary.total) progressMeta = ' · просмотрено';
         else progressMeta = ' · просмотрено ' + summary.watched + ' из ' + summary.total;
         progressHtml = '<div class="sourcehub-item__progress" style="width:' + spct + '%"></div>';
+      } else if (isFolder) {
+        var crec = getContinueRecord();
+        if (crec && crec.voiceName && node.voiceName &&
+            normTitle(crec.voiceName) === normTitle(node.voiceName) &&
+            (!crec.provider || !node.provider || crec.provider === node.provider)) {
+          var lp = Math.round(recordProgress(crec));
+          if (lp > 0 && lp < 95) {
+            progressMeta = ' · продолжить ' + lp + '%';
+            progressHtml = '<div class="sourcehub-item__progress" style="width:' + lp + '%"></div>';
+          }
+        }
       }
       var metaText = (node.meta || '') + progressMeta;
       var qualsHtml = '';
