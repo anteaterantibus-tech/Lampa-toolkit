@@ -246,7 +246,7 @@
   function shouldUseDirect(url) {
     try {
       var host = new URL(url).hostname.toLowerCase();
-      return /(^|\.)(nextembed\.ws|kinogram\.best|anilibria\.app|interkh\.com|libria\.fun)$/.test(host);
+      return /(^|\.)(anilibria\.app|libria\.fun)$/.test(host);
     } catch (e) { return false; }
   }
 
