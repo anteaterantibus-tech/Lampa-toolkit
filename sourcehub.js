@@ -335,7 +335,7 @@
     }
     function proxyRequired(ctx) {
       if (!normalizeProxy(ctx.settings.proxy)) {
-        return Err('proxy_required', 'Для HDrezka нужен прокси: откройте настройки «1080+ Источники» и укажите URL прокси (Cloudflare Worker или локальный сервер).');
+        return Err('proxy_required', 'Для HDrezka нужен прокси: откройте настройки «SourceHub 1080+» и укажите URL прокси (Cloudflare Worker или локальный сервер).');
       }
       return null;
     }
@@ -382,7 +382,7 @@
     function login(ctx, host, cb) {
       var name = ctx.settings.rezkaName || '';
       var pass = ctx.settings.rezkaPassword || '';
-      if (!name || !pass) return cb(Err('rezka_creds', 'Укажите логин и пароль HDrezka в настройках «1080+ Источники» (или авторизуйтесь в Онлайн Мод → HDrezka).'));
+      if (!name || !pass) return cb(Err('rezka_creds', 'Укажите логин и пароль HDrezka в настройках «SourceHub 1080+» (или авторизуйтесь в Онлайн Мод → HDrezka).'));
       var body = 'login_name=' + encodeURIComponent(name) + '&login_password=' + encodeURIComponent(pass) + '&login_not_save=0';
       rzRequest(ctx, host, host + '/ajax/login/', {
         method: 'POST',
@@ -911,7 +911,7 @@
 
     function proxyRequired(ctx) {
       if (!normalizeProxy(ctx.settings.proxy)) {
-        return Err('proxy_required', 'Для CDNVideoHub нужен прокси: его HLS-потоки не отдают CORS-заголовки. Укажите прокси в настройках «1080+ Источники».');
+        return Err('proxy_required', 'Для CDNVideoHub нужен прокси: его HLS-потоки не отдают CORS-заголовки. Укажите прокси в настройках «SourceHub 1080+».');
       }
       return null;
     }
@@ -1635,8 +1635,11 @@
   function injectStyles() {
     if (document.getElementById('sourcehub-styles')) return;
     var css = [
-      '.sourcehub-head{padding:0.6em 1.2em 0.4em;display:flex;flex-direction:column;gap:0.25em;}',
+      '.sourcehub-head{padding:0.65em 1.2em 0.45em;display:flex;flex-direction:column;gap:0.25em;}',
       '.sourcehub-head__row{display:flex;align-items:center;justify-content:space-between;gap:0.8em;}',
+      '.sourcehub-head__titleblock{min-width:0;display:flex;flex-direction:column;gap:0.12em;}',
+      '.sourcehub-brand{display:inline-flex;align-items:center;gap:0.45em;font-size:0.67em;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#93c5fd;}',
+      '.sourcehub-brand__dot{width:0.7em;height:0.7em;border-radius:50%;background:linear-gradient(135deg,#7c5cff,#2f9bff 55%,#2be3a5);box-shadow:0 0 10px rgba(47,155,255,0.55);}',
       '.sourcehub-head__title{font-size:1.45em;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-head__sub{font-size:0.82em;color:rgba(255,255,255,0.55);display:flex;align-items:center;gap:0.5em;flex-wrap:wrap;}',
       '.sourcehub-pill{display:inline-flex;align-items:center;gap:0.35em;padding:0.14em 0.6em;border-radius:999px;background:rgba(255,255,255,0.12);color:#fff;font-size:0.92em;line-height:1.5;}',
@@ -1649,8 +1652,12 @@
       '.sourcehub-list{padding:0 0.8em;}',
       '.sourcehub-group-title{font-size:0.78em;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.45);padding:0.85em 0.6em 0.35em;}',
       '.sourcehub-item{display:flex;align-items:center;gap:0.85em;padding:0.72em 0.9em;margin:0.28em 0;border-radius:12px;background:rgba(255,255,255,0.055);border:1px solid rgba(255,255,255,0.045);transition:background .15s,transform .15s;outline:none;}',
-      '.sourcehub-item.focus{background:rgba(255,255,255,0.16);border-color:rgba(255,255,255,0.22);transform:scale(1.012);}',
-      '.sourcehub-item__icon{flex:0 0 auto;width:2.7em;height:2.7em;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:0.9em;letter-spacing:0.02em;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.15);}',
+      '.sourcehub-item.focus{background:rgba(255,255,255,0.16);border-color:rgba(147,197,253,0.5);transform:scale(1.012);box-shadow:0 0 0 1px rgba(47,155,255,0.25),0 8px 24px rgba(0,0,0,0.25);}',
+      '.sourcehub-item__icon{flex:0 0 auto;width:2.7em;height:2.7em;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:0.9em;letter-spacing:0.02em;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.18);}',
+      '.sourcehub-icon--rezka{background:linear-gradient(135deg,#ff5f57,#ff9f43);}',
+      '.sourcehub-icon--cdnvideohub{background:linear-gradient(135deg,#7c5cff,#4f46e5);}',
+      '.sourcehub-icon--collaps{background:linear-gradient(135deg,#2f9bff,#06b6d4);}',
+      '.sourcehub-icon--anilibria{background:linear-gradient(135deg,#ff9f1a,#f43f5e);}',
       '.sourcehub-item__body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:0.16em;}',
       '.sourcehub-item__title{font-size:1.05em;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-item__meta{font-size:0.8em;color:rgba(255,255,255,0.54);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -1686,8 +1693,13 @@
       '.sourcehub-health__badge{font-size:0.72em;padding:0.1em 0.45em;border-radius:6px;margin-left:0.35em;}',
       '.sourcehub-health__badge--ok{background:rgba(74,222,128,0.18);color:#7ff0a8;}',
       '.sourcehub-health__badge--bad{background:rgba(255,107,107,0.18);color:#ffb0b0;}',
-      '.full-start__button.view--sourcehub .sourcehub-btn-icon{width:1.45em;height:1.45em;flex:0 0 auto;}',
-      '.sourcehub-badge-inline{display:inline-flex;align-items:center;justify-content:center;padding:0.15em 0.5em;border-radius:6px;background:linear-gradient(135deg,#e0a84c,#f6d365);color:#211a0a;font-weight:700;font-size:0.8em;margin-right:0.4em;}'
+      '.sourcehub-badge-inline{display:inline-flex;align-items:center;justify-content:center;padding:0.15em 0.5em;border-radius:6px;background:linear-gradient(135deg,#e0a84c,#f6d365);color:#211a0a;font-weight:700;font-size:0.8em;margin-right:0.4em;}',
+      '.sourcehub-empty{margin:0 0.8em;}',
+      '.sourcehub-item__actions{display:flex;align-items:center;gap:0.7em;}',
+      '.full-start__button.view--sourcehub .sourcehub-btn-icon{width:1.55em;height:1.55em;flex:0 0 auto;}',
+      '.full-start__button.view--sourcehub{position:relative;}',
+      '.full-start__button.view--sourcehub:before{content:"";position:absolute;inset:-1px;border-radius:inherit;background:linear-gradient(135deg,rgba(124,92,255,0.35),rgba(47,155,255,0.22),rgba(43,227,165,0.28));opacity:0;transition:opacity .18s;pointer-events:none;}',
+      '.full-start__button.view--sourcehub.focus:before{opacity:1;}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = 'sourcehub-styles';
@@ -1817,7 +1829,10 @@
       }
       header.html(
         '<div class="sourcehub-head__row">' +
-          '<div class="sourcehub-head__title">' + escapeHtml(title) + '</div>' +
+          '<div class="sourcehub-head__titleblock">' +
+            '<div class="sourcehub-brand"><span class="sourcehub-brand__dot"></span>SourceHub 1080+</div>' +
+            '<div class="sourcehub-head__title">' + escapeHtml(title) + '</div>' +
+          '</div>' +
           '<div class="sourcehub-head__sub">' + sub + '</div>' +
         '</div>' +
         (stack.length > 1 ? '<div class="sourcehub-head__sub">' + escapeHtml(stack.map(function (s) { return s.title; }).join('  ›  ')) + '</div>' : '')
@@ -1921,13 +1936,15 @@
       results.forEach(function (res) {
         var img = $(
           '<div class="selector sourcehub-item" data-source="' + res.source.id + '">' +
-            '<div class="sourcehub-item__icon" style="background:' + res.source.color + '">' + escapeHtml(sourceInitials(res.source.name)) + '</div>' +
+            '<div class="sourcehub-item__icon sourcehub-icon--' + res.source.id + '">' + escapeHtml(sourceInitials(res.source.name)) + '</div>' +
             '<div class="sourcehub-item__body">' +
               '<div class="sourcehub-item__title">' + escapeHtml(res.source.name) + '</div>' +
-              '<div class="sourcehub-item__meta">' + escapeHtml(res.meta || '') + ' · ' + escapeHtml(res.qualityMaxLabel || qualityName(res.qualityMax || ctx.settings.minQuality)) + '</div>' +
+              '<div class="sourcehub-item__meta">' + escapeHtml(res.meta || '') + '</div>' +
             '</div>' +
-            '<div class="sourcehub-item__badge ' + ((res.qualityMax || 0) >= 1440 ? 'sourcehub-item__badge--gold' : '') + '">' + escapeHtml(res.qualityMaxLabel || qualityName(res.qualityMax || ctx.settings.minQuality)) + '</div>' +
-            '<div class="sourcehub-item__arrow">›</div>' +
+            '<div class="sourcehub-item__actions">' +
+              '<div class="sourcehub-item__badge ' + ((res.qualityMax || 0) >= 1440 ? 'sourcehub-item__badge--gold' : '') + '">' + escapeHtml(res.qualityMaxLabel || qualityName(res.qualityMax || ctx.settings.minQuality)) + '</div>' +
+              '<div class="sourcehub-item__arrow">›</div>' +
+            '</div>' +
           '</div>'
         );
         img.on('hover:enter', function () { openSource(res); });
@@ -2239,13 +2256,13 @@
     try {
       L.SettingsApi.addComponent({
         component: 'sourcehub',
-        name: '1080+ Источники',
-        icon: '<svg width="39" height="39" viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="8" width="33" height="23" rx="4" stroke="white" stroke-width="2.6"/><path d="M12 8v23M27 8v23" stroke="white" stroke-width="2.2"/><path d="M16 15.5l6 4-6 4v-8z" fill="white"/></svg>'
+        name: 'SourceHub 1080+',
+        icon: '<svg width="39" height="39" viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="shubG" x1="4" y1="4" x2="35" y2="35" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs><rect x="3" y="6" width="33" height="27" rx="8" fill="url(#shubG)" fill-opacity=".16" stroke="url(#shubG)" stroke-width="2.4"/><path d="M10 14.5h8M10 19.5h5M10 24.5h6" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/><circle cx="26" cy="19.5" r="8" fill="url(#shubG)"/><path d="M23.6 15.8l6 3.7-6 3.7v-7.4z" fill="white"/></svg>'
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
         param: { name: 'sourcehub_proxy', placeholder: 'https://name.workers.dev или http://192.168.1.10:8787', type: 'input', values: '', 'default': '' },
-        field: { name: 'Прокси', description: 'URL вашего Cloudflare Worker или локального прокси (sourcehub-proxy). Нужен для HDrezka и CDNVideoHub.' }
+        field: { name: 'Прокси', description: 'Вставьте адрес из окна SourceHub-Proxy (например, http://192.168.0.29:8787) или URL вашего Worker. Нужен для HDrezka и CDNVideoHub.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
@@ -2310,21 +2327,27 @@
       L.Component.add('sourcehub', SourceHubComponent);
       L.Activity.push({
         url: '',
-        title: '1080+ Источники',
+        title: 'SourceHub 1080+',
         component: 'sourcehub',
         search: card && (card.title || card.name) || '',
         movie: card || {},
         page: 1
       });
     } catch (e) {
-      showErrorModal('Ошибка запуска', 'Не удалось открыть 1080+ Источники: ' + errorText(e));
+      showErrorModal('Ошибка запуска', 'Не удалось открыть SourceHub 1080+: ' + errorText(e));
     }
   }
 
   function addButtonListener() {
-    var buttonHtml = '<div class="full-start__button selector view--sourcehub" data-subtitle="1080+ free">' +
-      '<svg class="sourcehub-btn-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 4.5v15M16 4.5v15" stroke="currentColor" stroke-width="1.4"/><path d="M10.6 9.2l4 2.8-4 2.8V9.2z" fill="currentColor"/></svg>' +
-      '<span>1080+ Источники</span>' +
+    var buttonHtml = '<div class="full-start__button selector view--sourcehub" data-subtitle="1080p+ · 4K · без подписки">' +
+      '<svg class="sourcehub-btn-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+        '<defs><linearGradient id="shubBtnG" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs>' +
+        '<rect x="3" y="7" width="42" height="34" rx="11" fill="url(#shubBtnG)" fill-opacity=".18" stroke="url(#shubBtnG)" stroke-width="2.6"/>' +
+        '<path d="M11 17.5h11M11 24h7M11 30.5h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".8"/>' +
+        '<circle cx="32" cy="24" r="10.5" fill="url(#shubBtnG)"/>' +
+        '<path d="M28.6 18.4l9 5.6-9 5.6V18.4z" fill="#fff"/>' +
+      '</svg>' +
+      '<span>SourceHub 1080+</span>' +
       '</div>';
     L.Listener.follow('full', function (e) {
       if (e.type !== 'complite') return;
@@ -2356,11 +2379,11 @@
     var manifest = {
       type: 'video',
       version: VERSION,
-      name: '1080+ Источники',
-      description: 'Бесплатные онлайн-источники в 1080p+ с проверкой доступности',
+      name: 'SourceHub 1080+',
+      description: 'Онлайн-источники 1080p+ — HDrezka, CDNVideoHub, Collaps, AniLibria',
       component: 'sourcehub',
       onContextMenu: function () {
-        return { name: '1080+ Источники', description: 'Смотреть онлайн в 1080p+' };
+        return { name: 'SourceHub 1080+', description: 'Смотреть онлайн в 1080p+' };
       },
       onContextLauch: function (object) {
         openSourceHub(object || {});

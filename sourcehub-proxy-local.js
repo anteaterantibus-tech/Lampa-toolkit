@@ -212,13 +212,15 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('SourceHub proxy listening on http://0.0.0.0:' + PORT);
+  console.log('SourceHub прокси запущен на порту ' + PORT + '.');
+  console.log('Скопируйте один из адресов ниже в Lampa: Настройки -> SourceHub 1080+ -> Прокси.');
+  console.log('Окно не закрывайте, пока смотрите HDrezka/CDNVideoHub.');
   const urls = lanUrls();
   if (urls.length) {
-    console.log('LAN URL for Lampa/TV settings:');
+    console.log('Адреса для вставки в поле Прокси:');
     urls.forEach((u) => console.log('  ' + u));
   } else {
-    console.log('Use http://<PC-IP>:' + PORT + ' from the TV');
+    console.log('Не удалось определить LAN-адрес. Используйте http://<IP-этого-ПК>:' + PORT);
   }
-  if (TOKEN) console.log('PROXY_TOKEN is enabled: set the same token in the plugin settings.');
+  if (TOKEN) console.log('Включён PROXY_TOKEN: впишите тот же токен в поле Токен прокси в настройках плагина.');
 });
