@@ -2163,12 +2163,46 @@
       L.Activity.backward();
     }
 
+    function enrichMovieId(cb) {
+      if (movie.imdb_id || movie.kinopoisk_id) return cb();
+      var raw = movie.raw || {};
+      if (!movie.id) return cb();
+      var src = String(raw.source || 'tmdb');
+      if (src && src !== 'tmdb' && src !== 'cub') return cb();
+      var tmdb = L.TMDB;
+      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return cb();
+      var isTv = raw.media_type === 'tv' || raw.first_air_date || raw.original_name || raw.number_of_seasons || raw.seasons || raw.name;
+      var type = isTv ? 'tv' : 'movie';
+      var url;
+      try {
+        url = tmdb.api(type + '/' + movie.id + '/external_ids?api_key=' + tmdb.key() + '&language=ru');
+      } catch (e) { return cb(); }
+      ctx.request(url, { timeout: 12000 }, function (err, res) {
+        if (!err && res && res.status === 200) {
+          var j = parseJson(res.text, null);
+          if (j && j.imdb_id) {
+            movie.imdb_id = j.imdb_id;
+            if (movie.raw) movie.raw.imdb_id = j.imdb_id;
+          }
+        }
+        cb();
+      });
+    }
+
     function startSearch() {
       stack = [];
       results = [];
       errors = [];
       status = 'loading';
       pending = 0;
+      renderLoading();
+      enrichMovieId(function () {
+        if (destroyed) return;
+        runSearch();
+      });
+    }
+
+    function runSearch() {
       var active = enabledAdapters(ctx.settings);
       if (!active.length) {
         status = 'empty';
