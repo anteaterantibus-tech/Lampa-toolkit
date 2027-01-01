@@ -254,7 +254,7 @@
     options = options || {};
     var method = String(options.method || 'GET').toUpperCase();
     var timeout = options.timeout || 20000;
-    var proxy = shouldUseDirect(url) ? '' : normalizeProxy(ctx.settings.proxy);
+    var proxy = (options.direct || shouldUseDirect(url)) ? '' : normalizeProxy(ctx.settings.proxy);
     if (!proxy) {
       rawTransport(method, url, options.headers || {}, options.body, timeout, !!options.withCredentials, function (err, res) {
         if (err) return cb(friendlyHttpError(err, 0));
@@ -1839,7 +1839,7 @@
       if (status === 'loading') {
         sub = '<span class="sourcehub-pill sourcehub-pill--wait"><span class="sourcehub-dot"></span>Проверяем источники' + (pending > 0 ? ' · ' + pending : '') + '</span>';
       } else if (status === 'results') {
-        sub = '<span class="sourcehub-pill sourcehub-pill--ok"><span class="sourcehub-dot sourcehub-dot--ok"></span>Найдено ' + results.length + ' ' + pluralRu(results.length, ['источник', 'источника', 'источников']) + ' · ' + qualityName(ctx.settings.minQuality) + '+</span>';
+        sub = '<span class="sourcehub-pill sourcehub-pill--ok"><span class="sourcehub-dot sourcehub-dot--ok"></span>Найдено ' + results.length + ' ' + pluralRu(results.length, ['источник', 'источника', 'источников']) + ' · ' + qualityName(ctx.settings.minQuality) + '+' + (pending > 0 ? ' · проверяем ещё' : '') + '</span>';
       } else {
         sub = '<span class="sourcehub-pill sourcehub-pill--warn"><span class="sourcehub-dot"></span>Ничего не найдено · ' + qualityName(ctx.settings.minQuality) + '+</span>';
       }
@@ -2167,20 +2167,28 @@
     }
 
     function enrichMovieId(cb) {
-      if (movie.imdb_id || movie.kinopoisk_id) return cb();
+      var called = false;
+      function done() {
+        if (called) return;
+        called = true;
+        cb();
+      }
+      if (movie.imdb_id || movie.kinopoisk_id) return done();
       var raw = movie.raw || {};
-      if (!movie.id) return cb();
+      if (!movie.id) return done();
       var src = String(raw.source || 'tmdb');
-      if (src && src !== 'tmdb' && src !== 'cub') return cb();
+      if (src && src !== 'tmdb' && src !== 'cub') return done();
       var tmdb = L.TMDB;
-      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return cb();
+      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return done();
       var isTv = raw.media_type === 'tv' || raw.first_air_date || raw.original_name || raw.number_of_seasons || raw.seasons || raw.name;
       var type = isTv ? 'tv' : 'movie';
       var url;
       try {
         url = tmdb.api(type + '/' + movie.id + '/external_ids?api_key=' + tmdb.key() + '&language=ru');
-      } catch (e) { return cb(); }
-      ctx.request(url, { timeout: 12000 }, function (err, res) {
+      } catch (e) { return done(); }
+      var fallback = setTimeout(done, 4500);
+      ctx.request(url, { timeout: 4000, direct: true }, function (err, res) {
+        clearTimeout(fallback);
         if (!err && res && res.status === 200) {
           var j = parseJson(res.text, null);
           if (j && j.imdb_id) {
@@ -2188,7 +2196,7 @@
             if (movie.raw) movie.raw.imdb_id = j.imdb_id;
           }
         }
-        cb();
+        done();
       });
     }
 
@@ -2199,43 +2207,59 @@
       status = 'loading';
       pending = 0;
       renderLoading();
-      enrichMovieId(function () {
-        if (destroyed) return;
-        runSearch();
-      });
-    }
-
-    function runSearch() {
       var active = enabledAdapters(ctx.settings);
       if (!active.length) {
         status = 'empty';
         renderResults();
         return;
       }
-      pending = active.length;
-      renderLoading();
-      active.forEach(function (adapter) {
+      var needsId = { cdnvideohub: true, collaps: true };
+      var immediate = [];
+      var afterId = [];
+      active.forEach(function (a) { (needsId[a.id] ? afterId : immediate).push(a); });
+      pending = immediate.length + afterId.length;
+
+      function finishOne(adapter, err, res) {
+        pending--;
+        if (res) results.push(res);
+        else if (err) errors.push({ id: adapter.id, name: adapter.name, message: errorText(err) });
+        if (results.length) {
+          results.sort(function (a, b) { return (b.qualityMax || 0) - (a.qualityMax || 0); });
+          if (status !== 'results') status = 'results';
+          if (stack.length === 0) renderResults();
+          else updateHeader();
+        }
+        if (pending <= 0) {
+          results.sort(function (a, b) { return (b.qualityMax || 0) - (a.qualityMax || 0); });
+          status = results.length ? 'results' : 'empty';
+          if (stack.length === 0) renderResults();
+          else updateHeader();
+        } else {
+          updateHeader();
+        }
+      }
+
+      function launch(adapter) {
         var finished = false;
         function done(err, res) {
           if (finished || destroyed) return;
           finished = true;
-          if (res) results.push(res);
-          else if (err) errors.push({ id: adapter.id, name: adapter.name, message: errorText(err) });
-          pending--;
-          if (pending <= 0) {
-            results.sort(function (a, b) { return (b.qualityMax || 0) - (a.qualityMax || 0); });
-            status = results.length ? 'results' : 'empty';
-            renderResults();
-          } else {
-            updateHeader();
-          }
+          finishOne(adapter, err, res);
         }
         try {
           adapter.search(ctx, movie, done);
         } catch (e) {
           done(e);
         }
-      });
+      }
+
+      immediate.forEach(launch);
+      if (afterId.length) {
+        enrichMovieId(function () {
+          if (destroyed) return;
+          afterId.forEach(launch);
+        });
+      }
     }
 
     this.initialize = function () {
