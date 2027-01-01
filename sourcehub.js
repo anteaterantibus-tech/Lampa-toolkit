@@ -721,6 +721,7 @@
         list.push({
           id: id,
           name: name,
+          premium: /\bb-prem_translator\b/i.test(tag),
           is_camrip: attr(tag, 'data-camrip') || '0',
           is_ads: attr(tag, 'data-ads') || '0',
           is_director: attr(tag, 'data-director') || '0'
@@ -1097,6 +1098,10 @@
           if (err2) return cb(err2);
           var ex = parsePage(html);
           if (!ex) return cb(null, null);
+          if (ctx.settings.hidePremiumVoices) {
+            ex.voices = ex.voices.filter(function (v) { return !v.premium; });
+            if (!ex.voices.length) return cb(null, null);
+          }
           var probeCache = {};
           function movieNode(voice) {
             return {
@@ -2214,6 +2219,7 @@
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
       rezkaName: trim(str('sourcehub_rezka_name', '')) || trim(str('online_mod_rezka2_name', '')),
       rezkaPassword: str('sourcehub_rezka_password', '') || str('online_mod_rezka2_password', ''),
+      hidePremiumVoices: boolVal(st.get('sourcehub_hide_premium_voices', true), true),
       enabled: en
     };
   }
@@ -2695,11 +2701,12 @@
       if (!node) return;
       var name = trim(node.voiceName || '');
       var id = node.voiceId !== undefined && node.voiceId !== null ? trim(String(node.voiceId)) : '';
-      if (!name && !id) return;
+      var provider = trim(node.provider || '');
+      if (!name && !id && !provider) return;
       try {
         var all = readVoiceMemory();
         all[voiceMemoryKey()] = {
-          provider: node.provider || '',
+          provider: provider,
           voiceName: name,
           voiceId: id,
           ts: Date.now()
@@ -2710,7 +2717,28 @@
           keys.slice(0, keys.length - 400).forEach(function (k) { delete all[k]; });
         }
         L.Storage.set('sourcehub_voice_memory', all);
+        if (provider) L.Storage.set('sourcehub_last_provider', provider);
       } catch (e) {}
+    }
+    function getLastProvider() {
+      try { return trim(L.Storage.get('sourcehub_last_provider', '')); } catch (e) { return ''; }
+    }
+    function sortResultsBySource(list) {
+      if (!list || list.length < 2) return list;
+      var rec = null;
+      try { rec = readVoiceMemory()[voiceMemoryKey()] || null; } catch (e) {}
+      var preferred = (rec && rec.provider) ? rec.provider : getLastProvider();
+      list.sort(function (a, b) {
+        if (preferred) {
+          var an = a && a.source && a.source.name || '';
+          var bn = b && b.source && b.source.name || '';
+          var ap = an === preferred ? 1 : 0;
+          var bp = bn === preferred ? 1 : 0;
+          if (ap !== bp) return bp - ap;
+        }
+        return (b.qualityMax || 0) - (a.qualityMax || 0);
+      });
+      return list;
     }
     function voiceMatchScore(node, rec) {
       if (!node || !rec) return 0;
@@ -3199,13 +3227,13 @@
         if (res) results.push(res);
         else if (err) errors.push({ id: adapter.id, name: adapter.name, message: errorText(err) });
         if (results.length) {
-          results.sort(function (a, b) { return (b.qualityMax || 0) - (a.qualityMax || 0); });
+          sortResultsBySource(results);
           if (status !== 'results') status = 'results';
           if (stack.length === 0) renderResults();
           else updateHeader();
         }
         if (pending <= 0) {
-          results.sort(function (a, b) { return (b.qualityMax || 0) - (a.qualityMax || 0); });
+          sortResultsBySource(results);
           status = results.length ? 'results' : 'empty';
           if (stack.length === 0) renderResults();
           else updateHeader();
@@ -3376,6 +3404,11 @@
         component: 'sourcehub',
         param: { name: 'sourcehub_rezka_name', placeholder: 'email или логин', type: 'input', values: '', 'default': '' },
         field: { name: 'HDrezka: логин', description: 'Бесплатный аккаунт. Если пусто — берётся логин из Онлайн Мод → HDrezka.' }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_hide_premium_voices', type: 'trigger', 'default': true },
+        field: { name: 'Скрывать озвучки HDrezka Premium', description: 'Не показывать переводы, доступные только по подписке HDrezka Premium. Если у вас есть подписка — выключите.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
