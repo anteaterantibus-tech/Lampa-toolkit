@@ -233,6 +233,247 @@
     });
   }
 
+  function rawBinaryTransport(url, headers, timeout, cb) {
+    var done = false;
+    function finish(err, res) {
+      if (done) return;
+      done = true;
+      try { cb(err, res); } catch (e) {
+        try { console.error('SourceHub binary callback error:', e); } catch (ignored) {}
+      }
+    }
+    if (typeof XMLHttpRequest !== 'undefined') {
+      var xhr = new XMLHttpRequest();
+      try {
+        xhr.open('GET', url, true);
+        xhr.responseType = 'arraybuffer';
+      } catch (e) { return finish(e); }
+      xhr.timeout = timeout || 15000;
+      for (var k in headers) {
+        if (!Object.prototype.hasOwnProperty.call(headers, k)) continue;
+        if (headers[k] === undefined || headers[k] === null) continue;
+        try { xhr.setRequestHeader(k, String(headers[k])); } catch (e) {}
+      }
+      xhr.onload = function () {
+        var data;
+        try { data = new Uint8Array(xhr.response || new ArrayBuffer(0)); } catch (e) { return finish(e); }
+        finish(null, { status: xhr.status, data: data, headers: parseHeaderBlock(xhr.getAllResponseHeaders() || '') });
+      };
+      xhr.onerror = function () { finish(new Error('network_error')); };
+      xhr.ontimeout = function () { finish(new Error('timeout')); };
+      xhr.onabort = function () { finish(new Error('aborted')); };
+      try { xhr.send(); } catch (e) { finish(e); }
+      return;
+    }
+    if (typeof fetch === 'undefined') return finish(new Error('fetch_unavailable'));
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () { try { if (ctrl) ctrl.abort(); } catch (e) {} }, timeout || 15000);
+    var headersCopy = {};
+    for (var hk in headers) if (Object.prototype.hasOwnProperty.call(headers, hk)) headersCopy[hk] = headers[hk];
+    var init = { method: 'GET', headers: headersCopy, redirect: 'follow' };
+    if (ctrl) init.signal = ctrl.signal;
+    fetch(url, init).then(function (r) {
+      return r.arrayBuffer().then(function (buf) {
+        clearTimeout(timer);
+        finish(null, { status: r.status, data: new Uint8Array(buf), headers: headersFromFetch(r.headers) });
+      });
+    }).catch(function (e) {
+      clearTimeout(timer);
+      finish(e);
+    });
+  }
+
+  // --- H.264 SPS parsing: real video resolution from the first HLS segment ---
+
+  function unescapeRbsp(bytes) {
+    var out = [];
+    for (var i = 0; i < bytes.length; i++) {
+      if (i + 2 < bytes.length && bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 3) {
+        out.push(0, 0);
+        i += 2;
+      } else {
+        out.push(bytes[i]);
+      }
+    }
+    return new Uint8Array(out);
+  }
+  function SpsBitReader(bytes) { this.b = bytes; this.pos = 0; }
+  SpsBitReader.prototype.readBit = function () {
+    var v = (this.b[this.pos >> 3] >> (7 - (this.pos & 7))) & 1;
+    this.pos++;
+    return v;
+  };
+  SpsBitReader.prototype.readBits = function (n) {
+    var v = 0;
+    for (var i = 0; i < n; i++) v = (v << 1) | this.readBit();
+    return v;
+  };
+  SpsBitReader.prototype.readUE = function () {
+    var zeros = 0;
+    while (this.pos < this.b.length * 8 && this.readBit() === 0) {
+      zeros++;
+      if (zeros > 31) return 0;
+    }
+    var val = 0;
+    for (var i = 0; i < zeros; i++) val = (val << 1) | this.readBit();
+    return ((1 << zeros) - 1) + val;
+  };
+  SpsBitReader.prototype.readSE = function () {
+    var u = this.readUE();
+    return (u & 1) ? ((u + 1) >> 1) : -(u >> 1);
+  };
+  SpsBitReader.prototype.skipScalingList = function (size) {
+    var last = 8, next = 8;
+    for (var j = 0; j < size; j++) {
+      if (next !== 0) {
+        var delta = this.readSE();
+        next = (last + delta + 256) % 256;
+      }
+      last = next === 0 ? last : next;
+    }
+  };
+  function parseH264Sps(nal) {
+    var rbsp = unescapeRbsp(nal.subarray(1));
+    var br = new SpsBitReader(rbsp);
+    var profileIdc = br.readBits(8);
+    br.readBits(8);
+    br.readBits(8);
+    br.readUE();
+    var chromaFormatIdc = 1;
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].indexOf(profileIdc) !== -1) {
+      chromaFormatIdc = br.readUE();
+      if (chromaFormatIdc === 3) br.readBit();
+      br.readUE();
+      br.readUE();
+      br.readBit();
+      if (br.readBit()) {
+        var count = chromaFormatIdc !== 3 ? 8 : 12;
+        for (var i = 0; i < count; i++) {
+          if (br.readBit()) br.skipScalingList(i < 6 ? 16 : 64);
+        }
+      }
+    }
+    br.readUE();
+    var pocType = br.readUE();
+    if (pocType === 0) {
+      br.readUE();
+    } else if (pocType === 1) {
+      br.readBit();
+      br.readSE();
+      br.readSE();
+      var n = br.readUE();
+      for (var j = 0; j < n; j++) br.readSE();
+    }
+    br.readUE();
+    br.readBit();
+    var widthMbs = br.readUE() + 1;
+    var heightMapUnits = br.readUE() + 1;
+    var frameMbsOnly = br.readBit();
+    if (!frameMbsOnly) br.readBit();
+    br.readBit();
+    var cropLeft = 0, cropRight = 0, cropTop = 0, cropBottom = 0;
+    if (br.readBit()) {
+      cropLeft = br.readUE();
+      cropRight = br.readUE();
+      cropTop = br.readUE();
+      cropBottom = br.readUE();
+    }
+    var subWidthC = 1, subHeightC = 1;
+    if (chromaFormatIdc === 1) { subWidthC = 2; subHeightC = 2; }
+    else if (chromaFormatIdc === 2) { subWidthC = 2; subHeightC = 1; }
+    var cropUnitX = chromaFormatIdc === 0 ? 1 : subWidthC;
+    var cropUnitY = (chromaFormatIdc === 0 ? 1 : subHeightC) * (2 - frameMbsOnly);
+    var width = widthMbs * 16 - cropUnitX * (cropLeft + cropRight);
+    var height = (2 - frameMbsOnly) * heightMapUnits * 16 - cropUnitY * (cropTop + cropBottom);
+    return { width: width, height: height };
+  }
+  function parseTsVideoResolution(bytes) {
+    // Find the first H.264 SPS NAL unit (type 7) in an MPEG-TS segment.
+    for (var i = 0; i + 4 < bytes.length; i++) {
+      var sc = 0;
+      if (bytes[i] === 0 && bytes[i + 1] === 0) {
+        if (bytes[i + 2] === 1) sc = 3;
+        else if (bytes[i + 2] === 0 && bytes[i + 3] === 1) sc = 4;
+      }
+      if (!sc) continue;
+      var start = i + sc;
+      if ((bytes[start] & 0x1f) !== 7) { i = start; continue; }
+      var end = start + 1;
+      while (end + 3 < bytes.length) {
+        if (bytes[end] === 0 && bytes[end + 1] === 0 &&
+            (bytes[end + 2] === 1 || (bytes[end + 2] === 0 && bytes[end + 3] === 1))) break;
+        end++;
+      }
+      try {
+        var res = parseH264Sps(bytes.subarray(start, end));
+        if (res.width > 0 && res.height > 0 && res.width < 10000 && res.height < 10000) return res;
+      } catch (e) {}
+      i = start;
+    }
+    return null;
+  }
+
+  // Ask the proxy's /probe endpoint (small JSON, no browser CORS/Range issues).
+  function probeHlsResolution(ctx, hlsUrl, cb) {
+    var proxy = normalizeProxy(ctx.settings && ctx.settings.proxy);
+    if (proxy) {
+      var probeUrl = proxy + '/probe?u=' + encodeURIComponent(hlsUrl);
+      if (ctx.settings.token) probeUrl += '&token=' + encodeURIComponent(ctx.settings.token);
+      rawTransport('GET', probeUrl, {}, null, 15000, false, function (err, res) {
+        if (!err && res && res.status === 200) {
+          var j = parseJson(res.text, null);
+          if (j && j.ok && j.quality) {
+            var q = parseInt(j.quality, 10) || 0;
+            if (q) return cb({ width: j.width || 0, height: j.height || 0, quality: q, label: qualityName(q) });
+          }
+        }
+        probeHlsResolutionDirect(ctx, hlsUrl, cb, 0);
+      });
+      return;
+    }
+    probeHlsResolutionDirect(ctx, hlsUrl, cb, 0);
+  }
+
+  // Fallback for older proxies: fetch playlist, take first segment, parse SPS.
+  function probeHlsResolutionDirect(ctx, hlsUrl, cb, depth) {
+    depth = depth || 0;
+    ctx.request(hlsUrl, { timeout: 15000 }, function (err, res) {
+      if (err || !res || res.status < 200 || res.status >= 300) return cb(null);
+      var text = String(res.text || '');
+      var lines = text.split(/\r?\n/);
+      if (/#EXT-X-STREAM-INF/i.test(text)) {
+        if (depth >= 2) return cb(null);
+        for (var i = 0; i < lines.length; i++) {
+          if (!/^#EXT-X-STREAM-INF/i.test(lines[i])) continue;
+          for (var j = i + 1; j < lines.length; j++) {
+            var v = trim(lines[j]);
+            if (!v || v.charAt(0) === '#') continue;
+            var nextUrl;
+            try { nextUrl = new URL(v, hlsUrl).href; } catch (e) { return cb(null); }
+            return probeHlsResolutionDirect(ctx, nextUrl, cb, depth + 1);
+          }
+        }
+        return cb(null);
+      }
+      var segLine = '';
+      for (var k = 0; k < lines.length; k++) {
+        var l = trim(lines[k]);
+        if (l && l.charAt(0) !== '#') { segLine = l; break; }
+      }
+      if (!segLine) return cb(null);
+      var segUrl;
+      try { segUrl = new URL(segLine, hlsUrl).href; } catch (e) { return cb(null); }
+      rawBinaryTransport(segUrl, { Range: 'bytes=0-131071' }, 15000, function (e2, r2) {
+        if (e2 || !r2 || (r2.status !== 200 && r2.status !== 206) || !r2.data || !r2.data.length) return cb(null);
+        var dim = parseTsVideoResolution(r2.data);
+        if (!dim) return cb(null);
+        var q = resolutionQuality(dim.width, dim.height);
+        if (!q) return cb(null);
+        cb({ width: dim.width, height: dim.height, quality: q, label: qualityName(q) });
+      });
+    });
+  }
+
   function parseHeaderBlock(raw) {
     var out = {};
     String(raw || '').split(/\r?\n/).forEach(function (line) {
@@ -618,10 +859,38 @@
       }
       return pl;
     }
-    function parseStreamResponse(json, minQuality) {
+    function parseRezkaSubtitles(json) {
+      var raw = trim(json && json.subtitle ? String(json.subtitle) : '');
+      if (!raw || raw === 'false') return false;
+      var lns = parseJson(json && json.subtitle_lns, {}) || {};
+      var out = [];
+      var seen = {};
+      var re = /\[([^\]]+)\]([\s\S]*?)(?=\[[^\]]+\]|$)/g;
+      var m;
+      while ((m = re.exec(raw))) {
+        var name = decodePlain(m[1]);
+        var blob = m[2] || '';
+        var links = blob.split(/ or |,|\s+/).map(function (x) { return trim(stripSlashes(x)); })
+          .filter(function (x) { return /^https?:\/\//i.test(x); });
+        if (!name || !links.length) continue;
+        var u = links[0];
+        if (seen[u]) continue;
+        seen[u] = true;
+        var item = { label: name, url: u };
+        var lang = lns[name] || lns[decodeEntities(name)];
+        if (lang) item.language = lang;
+        out.push(item);
+      }
+      if (!out.length) {
+        var direct = raw.match(/https?:\/\/[^\s,\]]+/);
+        if (direct) out.push({ label: 'Субтитры', url: stripSlashes(direct[0]) });
+      }
+      return out.length ? out : false;
+    }
+    function parseStreamResponse(ctx, json, minQuality, cb) {
       if (!json || json.success === false || !json.url) {
         var msg = json && (json.message || json.error) ? String(json.message || json.error) : 'Видео не найдено';
-        return { error: Err('rezka_no_stream', 'HDrezka: ' + msg) };
+        return cb({ error: Err('rezka_no_stream', 'HDrezka: ' + msg) });
       }
       var decoded = decodeUrl(json.url);
       var pl = parsePlaylist(decoded);
@@ -643,27 +912,73 @@
         if (!paid && q >= minQuality) items.push({ quality: q, label: label, file: link });
       }
       if (!items.length) {
-        // determine whether source had video at all
         var anyLabel = pl.length > 0;
-        return { error: Err(anyLabel ? 'rezka_low_quality' : 'rezka_no_video', anyLabel ? ('HDrezka: нет качества ' + minQuality + 'p+ (есть только ниже)') : 'HDrezka: видео не найдено') };
+        return cb({ error: Err(anyLabel ? 'rezka_low_quality' : 'rezka_no_video', anyLabel ? ('HDrezka: нет качества ' + minQuality + 'p+ (есть только ниже)') : 'HDrezka: видео не найдено') });
       }
-      var qm = buildQualityMap(items, minQuality);
-      if (!qm) return { error: Err('rezka_low_quality', 'HDrezka: нет качества ' + minQuality + 'p+') };
-      // paid "1080p Ultra" is redundant if the normal 1080p is available
-      var free1080 = false;
-      for (var z = 0; z < items.length; z++) if (items[z].quality === 1080) { free1080 = true; break; }
-      var qualities = [];
-      var seenQ = {};
-      allQualities.sort(function (a, b) { return b.quality - a.quality; });
-      for (var k = 0; k < allQualities.length; k++) {
-        var aq = allQualities[k];
-        if (aq.paid && free1080 && aq.quality === 1080 && /ultra/i.test(aq.label)) continue;
-        var key = aq.label + ':' + aq.paid;
-        if (seenQ[key]) continue;
-        seenQ[key] = true;
-        qualities.push(aq);
+      // HDrezka quality labels are not always true (e.g. "1080p" may serve 720p).
+      // Probe the real resolution from the first HLS segment for each candidate.
+      var probed = [];
+      var idx = 0;
+      function step() {
+        if (idx >= items.length) return finish();
+        var it = items[idx++];
+        probeHlsResolution(ctx, it.file, function (pr) {
+          var realQ = pr && pr.quality ? pr.quality : it.quality;
+          probed.push({ file: it.file, quality: realQ, label: qualityName(realQ), sourceQuality: it.quality });
+          step();
+        });
       }
-      return { stream: { url: qm.url, quality: qm.map, qualityMax: qm.max, qualities: qualities, provider: 'HDrezka' } };
+      function finish() {
+        probed.sort(function (a, b) { return b.quality - a.quality; });
+        var list = [];
+        var seen = {};
+        for (var n = 0; n < probed.length; n++) {
+          var lbl = normalizeQualityLabel(probed[n].quality);
+          if (seen[lbl]) continue;
+          seen[lbl] = true;
+          list.push(probed[n]);
+        }
+        if (!list.length) return cb({ error: Err('rezka_low_quality', 'HDrezka: нет качества ' + minQuality + 'p+') });
+        var map = {};
+        for (var m = 0; m < list.length; m++) map[normalizeQualityLabel(list[m].quality)] = ctx.hls(list[m].file);
+        var defaultItem = null;
+        for (var d = list.length - 1; d >= 0; d--) {
+          if (list[d].quality >= minQuality) { defaultItem = list[d]; break; }
+        }
+        if (!defaultItem) defaultItem = list[0];
+        var qmax = list[0].quality;
+        var qualities = [];
+        var seenQ = {};
+        for (var f = 0; f < list.length; f++) {
+          var ql = normalizeQualityLabel(list[f].quality);
+          if (seenQ[ql]) continue;
+          seenQ[ql] = true;
+          qualities.push({ label: ql, quality: list[f].quality, paid: false });
+        }
+        allQualities.sort(function (a, b) { return b.quality - a.quality; });
+        var free1080 = qmax >= 1080;
+        for (var k = 0; k < allQualities.length; k++) {
+          var aq = allQualities[k];
+          if (!aq.paid) continue;
+          if (free1080 && aq.quality === 1080 && /ultra/i.test(aq.label)) continue;
+          var key = aq.label + ':paid';
+          if (seenQ[key]) continue;
+          seenQ[key] = true;
+          qualities.push({ label: aq.label, quality: aq.quality, paid: true });
+        }
+        qualities.sort(function (a, b) { return b.quality - a.quality; });
+        var stream = {
+          url: ctx.hls(defaultItem.file),
+          quality: map,
+          qualityMax: qmax,
+          qualities: qualities,
+          provider: 'HDrezka'
+        };
+        var subs = parseRezkaSubtitles(json);
+        if (subs) stream.subtitles = subs;
+        cb({ stream: stream });
+      }
+      step();
     }
     function getMovieStream(ctx, host, ex, voice, minQuality, cb) {
       var body = 'id=' + encodeURIComponent(ex.filmId) +
@@ -682,9 +997,10 @@
         if (res.status !== 200) return cb(friendlyHttpError(null, res.status));
         var json = parseJson(res.text, null);
         if (!json) return cb(Err('rezka_bad_json', 'HDrezka вернул некорректный ответ'));
-        var r = parseStreamResponse(json, minQuality);
-        if (r.error) return cb(r.error);
-        cb(null, r.stream);
+        parseStreamResponse(ctx, json, minQuality, function (r) {
+          if (r.error) return cb(r.error);
+          cb(null, r.stream);
+        });
       });
     }
     function getEpisodes(ctx, host, ex, voice, cb) {
@@ -753,9 +1069,10 @@
         if (res.status !== 200) return cb(friendlyHttpError(null, res.status));
         var json = parseJson(res.text, null);
         if (!json) return cb(Err('rezka_bad_json', 'HDrezka вернул некорректный ответ'));
-        var r = parseStreamResponse(json, minQuality);
-        if (r.error) return cb(r.error);
-        cb(null, r.stream);
+        parseStreamResponse(ctx, json, minQuality, function (r) {
+          if (r.error) return cb(r.error);
+          cb(null, r.stream);
+        });
       });
     }
 
@@ -777,7 +1094,7 @@
               type: 'play',
               provider: 'HDrezka',
               title: voice.name || 'Смотреть',
-              meta: 'HDrezka · ' + qualityName(minQuality) + '+',
+              meta: 'HDrezka · фильм',
               kind: 'play',
               play: function (done) {
                 var key = 'm:' + voice.id;
@@ -953,7 +1270,7 @@
       search(ctx, { title: 'Интерстеллар', original_title: 'Interstellar', year: 2014 }, function (err, res) {
         if (err) return cb({ ok: false, message: errorText(err), latency: now() - t0 });
         if (!res) return cb({ ok: false, message: 'Тестовый фильм не найден или нет 1080p+', latency: now() - t0 });
-        cb({ ok: true, message: 'Вход выполнен, 1080p+ доступно', latency: now() - t0 });
+        cb({ ok: true, message: 'Вход выполнен, доступно ' + qualityName(res.qualityMax || 1080), latency: now() - t0 });
       });
     }
 
@@ -2159,6 +2476,14 @@
           if (t && titles.indexOf(t) === -1) titles.push(t);
         });
         if (!titles.length) titles.push('');
+        var meta = null;
+        try {
+          if (typeof L.Timeline.link === 'function' && raw) {
+            meta = (node.season !== undefined && node.episode !== undefined)
+              ? L.Timeline.link(raw, node.season, node.episode)
+              : L.Timeline.link(raw);
+          }
+        } catch (e) { meta = null; }
         var firstView = null;
         for (var i = 0; i < titles.length; i++) {
           var title = titles[i];
@@ -2170,7 +2495,7 @@
           } else {
             hash = L.Utils.hash(title);
           }
-          var view = L.Timeline.view(hash);
+          var view = L.Timeline.view(hash, meta);
           if (!firstView) firstView = view;
           if (view && (view.percent || view.time || view.duration)) {
             node.timeline = view;
@@ -2196,6 +2521,79 @@
       if (!node || !node._item || !node._item.length) return;
       var html = node.qualities && node.qualities.length ? qualityBadgesHtml(node.qualities) : '';
       node._item.find('.sourcehub-item__qualities').html(html);
+    }
+
+    function refreshNodeTimelineUi(node) {
+      if (!node || !node._item || !node._item.length) return;
+      var view = node.timeline || timelineViewForNode(node);
+      if (!view) return;
+      var pct = view.percent > 0 ? Math.min(100, Math.max(0, view.percent)) : 0;
+      var metaText = node.meta || '';
+      if (pct > 0) metaText += ' · ' + (pct >= 95 ? 'просмотрено' : ('просмотрено ' + Math.round(pct) + '%'));
+      var metaEl = node._item.find('.sourcehub-item__meta');
+      if (metaEl.length) {
+        metaEl.text(metaText);
+        metaEl.toggleClass('hide', !metaText);
+      } else if (metaText) {
+        var el = $('<div class="sourcehub-item__meta"></div>').text(metaText);
+        node._item.find('.sourcehub-item__body').append(el);
+      }
+      var bar = node._item.find('.sourcehub-item__progress');
+      if (pct > 0) {
+        if (!bar.length) bar = $('<div class="sourcehub-item__progress"></div>').css('width', pct + '%').appendTo(node._item);
+        else bar.css('width', pct + '%');
+      } else if (bar.length) {
+        bar.remove();
+      }
+    }
+
+    function setNodeTimeline(node, mode) {
+      var view = node.timeline || timelineViewForNode(node);
+      if (!view || !view.hash) return;
+      if (mode === 'clear') {
+        view.percent = 0;
+        view.time = 0;
+        view.duration = 0;
+      } else if (mode === 'full') {
+        view.percent = 100;
+        if (view.duration) view.time = view.duration;
+      }
+      view.updated = Date.now();
+      node.timeline = view;
+      try {
+        if (L.Timeline && typeof L.Timeline.update === 'function') L.Timeline.update(view);
+      } catch (e) {}
+      refreshNodeTimelineUi(node);
+      try { L.Noty.show(mode === 'clear' ? 'Тайм-код сброшен' : 'Отмечено как просмотренное'); } catch (e) {}
+    }
+
+    function openNodeMenu(node, item) {
+      var view = node.timeline || timelineViewForNode(node);
+      if (!view || !view.hash) {
+        try { L.Noty.show('Не удалось определить прогресс просмотра'); } catch (e) {}
+        return;
+      }
+      var enabled = 'content';
+      try { if (L.Controller && L.Controller.enabled) enabled = L.Controller.enabled().name || 'content'; } catch (e) {}
+      var items = [
+        { title: 'Сбросить тайм-код', timeclear: true },
+        { title: 'Отметить посмотренным', timefull: true }
+      ];
+      function restore() { try { if (L.Controller && L.Controller.toggle) L.Controller.toggle(enabled); } catch (e) {} }
+      try {
+        L.Select.show({
+          title: 'Действие',
+          items: items,
+          onBack: restore,
+          onSelect: function (a) {
+            if (a && a.timeclear) setNodeTimeline(node, 'clear');
+            if (a && a.timefull) setNodeTimeline(node, 'full');
+            restore();
+          }
+        });
+      } catch (e) {
+        try { L.Noty.show('Меню недоступно'); } catch (err) {}
+      }
     }
 
     function cancelQueuedProbes() {
@@ -2310,6 +2708,10 @@
         it.on('hover:enter', function () {
           if (it.hasClass('sourcehub-item--loading')) return;
           enterNode(node, it);
+        });
+        it.on('hover:long', function () {
+          if (node.type !== 'play') return;
+          openNodeMenu(node, it);
         });
         it.on('hover:focus', function (e) { lastFocused = e.target; try { scroll.update($(e.target), true); } catch (err) {} });
         node._item = it;
@@ -2632,6 +3034,10 @@
           down: function () { Navigator.move('down'); },
           right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
           left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else L.Controller.toggle('menu'); },
+          long: function () {
+            if (!lastFocused || !document.body.contains(lastFocused)) return;
+            try { $(lastFocused).trigger('hover:long'); } catch (e) {}
+          },
           gone: function () {},
           back: function () { goBack(); }
         });

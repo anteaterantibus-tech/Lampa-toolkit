@@ -7,6 +7,7 @@ import { connect } from 'cloudflare:sockets';
  *   GET  /health
  *   POST /proxy   { url, method, headers, body } -> { ok, status, headers, setCookie, body }
  *   GET  /hls?u=<encoded url>  (HLS playlists/segments proxy with playlist rewriting)
+ *   GET  /probe?u=<encoded url> (real video resolution from the first HLS segment)
  *
  * /proxy uses raw TLS sockets (cloudflare:sockets) first: fetch() from Workers adds the
  * CF-Worker header and some sites (HDrezka) return decoy/blocked responses for it.
@@ -396,6 +397,211 @@ async function handleHls(request, url, env) {
   return new Response(res.body, { status: res.status, headers: headersOut });
 }
 
+// ---------------------------------------------------------------------------
+// Real video resolution probe: read H.264 SPS from the first HLS segment
+// ---------------------------------------------------------------------------
+
+function resolutionQuality(width, height) {
+  let q = parseInt(height, 10) || 0;
+  const w = parseInt(width, 10) || 0;
+  if (w) {
+    let wq = 0;
+    if (w >= 3800) wq = 2160;
+    else if (w >= 2500) wq = 1440;
+    else if (w >= 1900) wq = 1080;
+    else if (w >= 1200) wq = 720;
+    else if (w >= 850) wq = 480;
+    else if (w >= 640) wq = 360;
+    if (wq > q) q = wq;
+  }
+  return q;
+}
+
+function unescapeRbsp(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) {
+    if (i + 2 < bytes.length && bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 3) {
+      out.push(0, 0);
+      i += 2;
+    } else out.push(bytes[i]);
+  }
+  return new Uint8Array(out);
+}
+
+function parseH264Sps(nal) {
+  const rbsp = unescapeRbsp(nal.subarray(1));
+  const b = rbsp;
+  let pos = 0;
+  const readBit = () => {
+    const v = (b[pos >> 3] >> (7 - (pos & 7))) & 1;
+    pos++;
+    return v;
+  };
+  const readBits = (n) => { let v = 0; for (let i = 0; i < n; i++) v = (v << 1) | readBit(); return v; };
+  const readUE = () => {
+    let zeros = 0;
+    while (pos < b.length * 8 && readBit() === 0) { zeros++; if (zeros > 31) return 0; }
+    let val = 0;
+    for (let i = 0; i < zeros; i++) val = (val << 1) | readBit();
+    return ((1 << zeros) - 1) + val;
+  };
+  const readSE = () => { const u = readUE(); return (u & 1) ? ((u + 1) >> 1) : -(u >> 1); };
+  const skipScalingList = (size) => {
+    let last = 8, next = 8;
+    for (let j = 0; j < size; j++) {
+      if (next !== 0) { const delta = readSE(); next = (last + delta + 256) % 256; }
+      last = next === 0 ? last : next;
+    }
+  };
+  const profileIdc = readBits(8);
+  readBits(8);
+  readBits(8);
+  readUE();
+  let chromaFormatIdc = 1;
+  if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profileIdc)) {
+    chromaFormatIdc = readUE();
+    if (chromaFormatIdc === 3) readBit();
+    readUE();
+    readUE();
+    readBit();
+    if (readBit()) {
+      const count = chromaFormatIdc !== 3 ? 8 : 12;
+      for (let i = 0; i < count; i++) if (readBit()) skipScalingList(i < 6 ? 16 : 64);
+    }
+  }
+  readUE();
+  const pocType = readUE();
+  if (pocType === 0) readUE();
+  else if (pocType === 1) {
+    readBit(); readSE(); readSE();
+    const n = readUE();
+    for (let j = 0; j < n; j++) readSE();
+  }
+  readUE();
+  readBit();
+  const widthMbs = readUE() + 1;
+  const heightMapUnits = readUE() + 1;
+  const frameMbsOnly = readBit();
+  if (!frameMbsOnly) readBit();
+  readBit();
+  let cropLeft = 0, cropRight = 0, cropTop = 0, cropBottom = 0;
+  if (readBit()) { cropLeft = readUE(); cropRight = readUE(); cropTop = readUE(); cropBottom = readUE(); }
+  let subWidthC = 1, subHeightC = 1;
+  if (chromaFormatIdc === 1) { subWidthC = 2; subHeightC = 2; }
+  else if (chromaFormatIdc === 2) { subWidthC = 2; subHeightC = 1; }
+  const cropUnitX = chromaFormatIdc === 0 ? 1 : subWidthC;
+  const cropUnitY = (chromaFormatIdc === 0 ? 1 : subHeightC) * (2 - frameMbsOnly);
+  return {
+    width: widthMbs * 16 - cropUnitX * (cropLeft + cropRight),
+    height: (2 - frameMbsOnly) * heightMapUnits * 16 - cropUnitY * (cropTop + cropBottom)
+  };
+}
+
+function parseTsVideoResolution(bytes) {
+  for (let i = 0; i + 4 < bytes.length; i++) {
+    let sc = 0;
+    if (bytes[i] === 0 && bytes[i + 1] === 0) {
+      if (bytes[i + 2] === 1) sc = 3;
+      else if (bytes[i + 2] === 0 && bytes[i + 3] === 1) sc = 4;
+    }
+    if (!sc) continue;
+    const start = i + sc;
+    if ((bytes[start] & 0x1f) !== 7) { i = start; continue; }
+    let end = start + 1;
+    while (end + 3 < bytes.length) {
+      if (bytes[end] === 0 && bytes[end + 1] === 0 &&
+          (bytes[end + 2] === 1 || (bytes[end + 2] === 0 && bytes[end + 3] === 1))) break;
+      end++;
+    }
+    try {
+      const res = parseH264Sps(bytes.subarray(start, end));
+      if (res.width > 0 && res.height > 0 && res.width < 10000 && res.height < 10000) return res;
+    } catch (e) {}
+    i = start;
+  }
+  return null;
+}
+
+async function readFirstBytes(res, limit) {
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.subarray(0, limit);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (total < limit) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+  }
+  try { await reader.cancel(); } catch (e) {}
+  const out = new Uint8Array(Math.min(total, limit));
+  let off = 0;
+  for (const c of chunks) {
+    if (off >= out.length) break;
+    const piece = c.length > out.length - off ? c.subarray(0, out.length - off) : c;
+    out.set(piece, off);
+    off += piece.length;
+  }
+  return out;
+}
+
+async function handleProbe(url) {
+  const target = url.searchParams.get('u');
+  if (!target || !/^https?:\/\//i.test(target)) return json({ ok: false, error: 'bad_url' }, 400);
+  try {
+    let plUrl = target;
+    let text = '';
+    for (let depth = 0; depth < 3; depth++) {
+      const r = await fetch(plUrl, { headers: { 'User-Agent': DEFAULT_UA, 'Accept': '*/*' }, redirect: 'follow' });
+      if (!r.ok) return json({ ok: false, error: 'http_' + r.status }, 502);
+      const finalUrl = r.url || plUrl;
+      text = await r.text();
+      if (/#EXT-X-STREAM-INF/i.test(text)) {
+        const lines = text.split(/\r?\n/);
+        let next = '';
+        for (let i = 0; i < lines.length && !next; i++) {
+          if (!/^#EXT-X-STREAM-INF/i.test(lines[i].trim())) continue;
+          for (let j = i + 1; j < lines.length; j++) {
+            const t = lines[j].trim();
+            if (!t || t.charAt(0) === '#') continue;
+            next = new URL(t, finalUrl).href;
+            break;
+          }
+        }
+        if (!next) break;
+        plUrl = next;
+        continue;
+      }
+      plUrl = finalUrl;
+      break;
+    }
+    const lines = text.split(/\r?\n/);
+    let segLine = '';
+    for (const l of lines) {
+      const t = l.trim();
+      if (t && t.charAt(0) !== '#') { segLine = t; break; }
+    }
+    if (!segLine) return json({ ok: false, error: 'no_segment' }, 502);
+    const segUrl = new URL(segLine, plUrl).href;
+    const sr = await fetch(segUrl, {
+      headers: { 'User-Agent': DEFAULT_UA, 'Accept': '*/*', 'Range': 'bytes=0-131071' },
+      redirect: 'follow'
+    });
+    if (!sr.ok && sr.status !== 206) return json({ ok: false, error: 'seg_http_' + sr.status }, 502);
+    const buf = await readFirstBytes(sr, 131072);
+    const dim = parseTsVideoResolution(buf);
+    if (!dim) return json({ ok: false, error: 'no_sps' }, 502);
+    const quality = resolutionQuality(dim.width, dim.height);
+    if (!quality) return json({ ok: false, error: 'bad_resolution' }, 502);
+    return json({ ok: true, width: dim.width, height: dim.height, quality: quality });
+  } catch (e) {
+    return json({ ok: false, error: String(e && e.message || e || 'probe_failed') }, 502);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -403,7 +609,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 2 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 3 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
@@ -412,6 +618,10 @@ export default {
     if (url.pathname === '/hls' || url.pathname === '/hls.m3u8') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleHls(request, url, env);
+    }
+    if (url.pathname === '/probe') {
+      if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
+      return handleProbe(url);
     }
     return json({ ok: false, error: 'not_found' }, 404);
   }
