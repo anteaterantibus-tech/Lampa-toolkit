@@ -9,7 +9,6 @@
   var VERSION = '1.0.0';
   var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
   var REZKA_DEFAULT_MIRROR = 'https://rezka.fi';
-  var DEFAULT_PROXY = 'https://sourcehub-proxy.anteaterantibus.workers.dev';
   var REZKA_VOID_HOST = 'https://b1.loftfilm3.link/';
 
   // =========================================================================
@@ -1675,7 +1674,7 @@
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
     return {
-      proxy: savedProxy || DEFAULT_PROXY,
+      proxy: savedProxy,
       token: trim(str('sourcehub_proxy_token', '')),
       minQuality: parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -2561,6 +2560,39 @@
   // Settings + plugin launch
   // =========================================================================
 
+  function showProxyHelpModal() {
+    var deployUrl = 'https://deploy.workers.cloudflare.com/?url=https://github.com/anteaterantibus-tech/Lampa-toolkit/tree/main/sourcehub-proxy';
+    function close() { L.Modal.close(); L.Controller.toggle('settings'); }
+    var html = $('<div class="sourcehub-modal">' +
+      '<div class="sourcehub-modal__msg">Чтобы HDrezka и CDNVideoHub работали, нужен свой прокси.</div>' +
+      '<div class="sourcehub-modal__hint">1. Нажмите «Скопировать ссылку» и откройте её в браузере.<br>' +
+      '2. Войдите в Cloudflare (бесплатно) и нажмите <b>Deploy</b>.<br>' +
+      '3. Скопируйте полученный адрес вида https://...workers.dev.<br>' +
+      '4. Вставьте его в поле «Прокси» в настройках Фильмоскопа.<br><br>' +
+      'Без прокси работают Collaps и AniLibria.<br>Можно также запустить локальный прокси на ПК (sourcehub-proxy-local.js).</div>' +
+      '<div class="sourcehub-modal__hint" style="word-break:break-all;font-size:0.78em;">' + escapeHtml(deployUrl) + '</div>' +
+      '<div class="sourcehub-modal__actions">' +
+        '<div class="selector sourcehub-modal__btn sourcehub-copy-deploy">Скопировать ссылку</div>' +
+        '<div class="selector sourcehub-modal__btn sourcehub-close-help">Закрыть</div>' +
+      '</div>' +
+      '</div>');
+    function copied() { L.Noty.show('Ссылка скопирована'); }
+    function copyFail() { L.Noty.show('Не удалось скопировать — ссылка показана в окне'); }
+    html.find('.sourcehub-copy-deploy').on('hover:enter', function () {
+      try {
+        if (L.Utils && L.Utils.copyTextToClipboard) L.Utils.copyTextToClipboard(deployUrl, copied, copyFail);
+        else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(deployUrl).then(copied, copyFail);
+        else copyFail();
+      } catch (e) { copyFail(); }
+    });
+    html.find('.sourcehub-close-help').on('hover:enter', close);
+    try {
+      L.Modal.open({ title: 'Как настроить прокси', html: html, onBack: close });
+    } catch (e) {
+      L.Noty.show('Откройте: ' + deployUrl);
+    }
+  }
+
   function testHealthFromSettings() {
     showDiagnosticsModal(true);
   }
@@ -2573,6 +2605,17 @@
         component: 'sourcehub',
         name: 'Фильмоскоп',
         icon: '<svg width="39" height="39" viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="shubG" x1="4" y1="4" x2="35" y2="35" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs><rect x="3" y="6" width="33" height="27" rx="8" fill="url(#shubG)" fill-opacity=".16" stroke="url(#shubG)" stroke-width="2.4"/><path d="M10 14.5h8M10 19.5h5M10 24.5h6" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/><circle cx="26" cy="19.5" r="8" fill="url(#shubG)"/><path d="M23.6 15.8l6 3.7-6 3.7v-7.4z" fill="white"/></svg>'
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_proxy', placeholder: 'https://ваш-worker.workers.dev', type: 'input', values: '', 'default': '' },
+        field: { name: 'Прокси', description: 'Вставьте адрес своего прокси. Без него работают только Collaps и AniLibria.' }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_proxy_help', type: 'button' },
+        field: { name: 'Как настроить прокси', description: 'Короткая инструкция и ссылка для создания своего прокси.' },
+        onChange: function () { setTimeout(showProxyHelpModal, 100); }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
