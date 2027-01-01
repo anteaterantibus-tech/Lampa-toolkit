@@ -409,7 +409,7 @@ export default {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleProxy(request, url, env);
     }
-    if (url.pathname === '/hls') {
+    if (url.pathname === '/hls' || url.pathname === '/hls.m3u8') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleHls(request, url, env);
     }

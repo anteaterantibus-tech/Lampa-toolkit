@@ -254,7 +254,7 @@
   function hlsUrlFor(settings, url) {
     var proxy = normalizeProxy(settings.proxy);
     if (!proxy || !url) return url;
-    var out = proxy + '/hls?u=' + encodeURIComponent(url);
+    var out = proxy + '/hls.m3u8?u=' + encodeURIComponent(url);
     if (settings.token) out += '&token=' + encodeURIComponent(settings.token);
     return out;
   }

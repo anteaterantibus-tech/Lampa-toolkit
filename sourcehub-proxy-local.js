@@ -203,7 +203,7 @@ const server = http.createServer((req, res) => {
     handleProxy(req, res);
     return;
   }
-  if (url.pathname === '/hls') {
+  if (url.pathname === '/hls' || url.pathname === '/hls.m3u8') {
     if (!checkToken(req, url)) return sendJson(res, { ok: false, error: 'proxy_token' }, 403);
     handleHls(req, res, url);
     return;
