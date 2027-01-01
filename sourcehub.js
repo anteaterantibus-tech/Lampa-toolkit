@@ -1109,6 +1109,8 @@
               provider: 'HDrezka',
               voiceName: voice.name || '',
               voiceId: voice.id || '',
+              premium: !!voice.premium,
+              badge: voice.premium ? 'Premium' : '',
               title: voice.name || 'Смотреть',
               meta: 'HDrezka · фильм',
               kind: 'play',
@@ -1132,11 +1134,13 @@
               provider: 'HDrezka',
               voiceName: voice.name || '',
               voiceId: voice.id || '',
+              premium: !!voice.premium,
+              badge: voice.premium ? 'Premium' : '',
               isEpisode: true,
               season: sn,
               episode: en,
               title: ep.title || ('Серия ' + ep.id),
-              meta: 'HDrezka · ' + (voice.name || ''),
+              meta: 'HDrezka · ' + (voice.name || '') + (voice.premium ? ' · Premium' : ''),
               play: function (done) {
                 var key = 's:' + voice.id + ':' + season.id + ':' + ep.id;
                 var c = probeCache[key];
@@ -1200,8 +1204,10 @@
                     provider: 'HDrezka',
                     voiceName: voice.name || '',
                     voiceId: voice.id || '',
+                    premium: !!voice.premium,
+                    badge: voice.premium ? 'Premium' : '',
                     title: voice.name || 'Озвучка',
-                    meta: 'HDrezka · озвучка',
+                    meta: 'HDrezka · озвучка' + (voice.premium ? ' · Premium' : ''),
                     load: function (done) { seasonsForVoice(voice, episodesCache, done); },
                     probe: function (cb) {
                       function runProbe(seasons) {
@@ -2296,6 +2302,7 @@
       '.sourcehub-lock{width:0.85em;height:0.85em;display:inline-block;flex:0 0 auto;}',
       '.sourcehub-item__badge{flex:0 0 auto;font-size:0.75em;font-weight:700;padding:0.22em 0.55em;border-radius:7px;background:rgba(255,255,255,0.14);color:#fff;letter-spacing:0.02em;}',
       '.sourcehub-item__badge--gold{background:linear-gradient(135deg,#e0a84c,#f6d365);color:#211a0a;}',
+      '.sourcehub-item__badge--premium{background:linear-gradient(135deg,#7c5cff,#a855f7);color:#fff;}',
       '.sourcehub-item__arrow{flex:0 0 auto;font-size:1.35em;color:rgba(255,255,255,0.55);line-height:1;}',
       '.sourcehub-item--play .sourcehub-item__arrow{color:#7ff0a8;}',
       '.sourcehub-item--loading{opacity:0.75;}',
@@ -2930,7 +2937,7 @@
             (metaText ? '<div class="sourcehub-item__meta">' + escapeHtml(metaText) + '</div>' : '') +
             '<div class="sourcehub-item__qualities">' + qualsHtml + '</div>' +
           '</div>' +
-          (badge ? '<div class="sourcehub-item__badge">' + escapeHtml(badge) + '</div>' : '') +
+          (badge ? '<div class="sourcehub-item__badge' + (badge === 'Premium' ? ' sourcehub-item__badge--premium' : '') + '">' + escapeHtml(badge) + '</div>' : '') +
           '<div class="sourcehub-item__arrow" style="color:' + (isFolder ? 'rgba(255,255,255,.55)' : '#7ff0a8') + '">' + icon + '</div>' +
           progressHtml +
         '</div>';
