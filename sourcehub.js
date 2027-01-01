@@ -2326,9 +2326,9 @@
     var en = {
       rezka: boolVal(st.get('sourcehub_enable_rezka', true), true),
       cdnvideohub: boolVal(st.get('sourcehub_enable_cdnvideohub', true), true),
-      // Collaps is DASH/VP9/AV1; Android TV players usually hang on it and
-      // without dash.js in Lampa playback is impossible at all.
-      collaps: boolVal(st.get('sourcehub_enable_collaps', true), true) && !isAndroidDevice() && hasDashSupport(),
+      // Collaps is DASH/VP9/AV1; many Lampa builds/players hang on it, so it is
+      // opt-in (disabled by default).
+      collaps: boolVal(st.get('sourcehub_enable_collaps', false), false) && !isAndroidDevice() && hasDashSupport(),
       anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
@@ -3862,8 +3862,8 @@
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
-        param: { name: 'sourcehub_enable_collaps', type: 'trigger', 'default': true },
-        field: { name: 'Включить Collaps (DASH)', description: 'На Android-приставках и без поддержки dash.js в Lampa отключается автоматически — иначе плеер зависает на загрузке.' }
+        param: { name: 'sourcehub_enable_collaps', type: 'trigger', 'default': false },
+        field: { name: 'Включить Collaps (DASH)', description: 'Экспериментально: DASH/VP9 часто зависает на загрузке в Lampa на ПК/ТВ/приставках. Включайте только если хотите проверить.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
@@ -3998,7 +3998,7 @@
         base.enabled = {
           rezka: boolVal(st.get('sourcehub_enable_rezka', true), true),
           cdnvideohub: boolVal(st.get('sourcehub_enable_cdnvideohub', true), true),
-          collaps: boolVal(st.get('sourcehub_enable_collaps', true), true),
+          collaps: boolVal(st.get('sourcehub_enable_collaps', false), false),
           anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
         };
       } catch (e) {}
