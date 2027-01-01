@@ -15,7 +15,7 @@ import { connect } from 'cloudflare:sockets';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
 const MAX_BODY = 12 * 1024 * 1024;
-const RAW_TIMEOUT = 18000;
+const RAW_TIMEOUT = 8000;
 
 function corsHeaders() {
   return {
