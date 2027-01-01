@@ -426,9 +426,12 @@
   }
 
   // Ask the proxy's /probe endpoint (small JSON, no browser CORS/Range issues).
+  // For hosts with CORS * (voidboost CDN) probe directly from the client first:
+  // it is faster and avoids Cloudflare<->CDN network stalls.
   function probeHlsResolution(ctx, hlsUrl, cb) {
     var proxy = normalizeProxy(ctx.settings && ctx.settings.proxy);
-    if (proxy) {
+    function viaProxy(next) {
+      if (!proxy) return next(null);
       var probeUrl = proxy + '/probe?u=' + encodeURIComponent(hlsUrl);
       if (ctx.settings.token) probeUrl += '&token=' + encodeURIComponent(ctx.settings.token);
       rawTransport('GET', probeUrl, {}, null, 3000, false, function (err, res) {
@@ -436,9 +439,22 @@
           var j = parseJson(res.text, null);
           if (j && j.ok && j.quality) {
             var q = parseInt(j.quality, 10) || 0;
-            if (q) return cb({ width: j.width || 0, height: j.height || 0, quality: q, label: qualityName(q) });
+            if (q) return next({ width: j.width || 0, height: j.height || 0, quality: q, label: qualityName(q) });
           }
         }
+        next(null);
+      });
+    }
+    if (shouldUseDirect(hlsUrl)) {
+      probeHlsResolutionDirect(ctx, hlsUrl, function (direct) {
+        if (direct) return cb(direct);
+        viaProxy(function (r) { cb(r || null); });
+      }, 0, true);
+      return;
+    }
+    if (proxy) {
+      viaProxy(function (r) {
+        if (r) return cb(r);
         probeHlsResolutionDirect(ctx, hlsUrl, cb, 0);
       });
       return;
@@ -447,9 +463,9 @@
   }
 
   // Fallback for older proxies: fetch playlist, take first segment, parse SPS.
-  function probeHlsResolutionDirect(ctx, hlsUrl, cb, depth) {
+  function probeHlsResolutionDirect(ctx, hlsUrl, cb, depth, forceDirect) {
     depth = depth || 0;
-    ctx.request(hlsUrl, { timeout: 6000 }, function (err, res) {
+    function onPlaylist(err, res) {
       if (err || !res || res.status < 200 || res.status >= 300) return cb(null);
       var text = String(res.text || '');
       var lines = text.split(/\r?\n/);
@@ -462,7 +478,7 @@
             if (!v || v.charAt(0) === '#') continue;
             var nextUrl;
             try { nextUrl = new URL(v, hlsUrl).href; } catch (e) { return cb(null); }
-            return probeHlsResolutionDirect(ctx, nextUrl, cb, depth + 1);
+            return probeHlsResolutionDirect(ctx, nextUrl, cb, depth + 1, forceDirect);
           }
         }
         return cb(null);
@@ -483,7 +499,14 @@
         if (!q) return cb(null);
         cb({ width: dim.width, height: dim.height, quality: q, label: qualityName(q) });
       });
-    });
+    }
+    if (forceDirect) {
+      rawTransport('GET', hlsUrl, {}, null, 6000, false, function (err, res) {
+        onPlaylist(err, res);
+      });
+    } else {
+      ctx.request(hlsUrl, { timeout: 6000 }, onPlaylist);
+    }
   }
 
   function parseHeaderBlock(raw) {
@@ -515,7 +538,7 @@
   function shouldUseDirect(url) {
     try {
       var host = new URL(url).hostname.toLowerCase();
-      return /(^|\.)(anilibria\.app|libria\.fun)$/.test(host);
+      return /(^|\.)(anilibria\.app|libria\.fun|stream\.voidboost\.one)$/.test(host);
     } catch (e) { return false; }
   }
 
@@ -1007,8 +1030,12 @@
           list.push(probed[n]);
         }
         if (!list.length) return cb({ error: Err('rezka_no_video', 'HDrezka: видео не найдено') });
+        // HDrezka CDN sends Access-Control-Allow-Origin: * — stream directly by default
+        // (avoids Cloudflare<->CDN stalls and the Worker daily request limit).
+        var directStream = !(ctx.settings && ctx.settings.rezkaDirect === false);
+        function mediaUrl(file) { return directStream ? file : ctx.hls(file); }
         var map = {};
-        for (var m = 0; m < list.length; m++) map[normalizeQualityLabel(list[m].quality)] = ctx.hls(list[m].file);
+        for (var m = 0; m < list.length; m++) map[normalizeQualityLabel(list[m].quality)] = mediaUrl(list[m].file);
         var targetQ = minQuality > 0 ? minQuality : 1080;
         var defaultItem = null;
         for (var d = list.length - 1; d >= 0; d--) {
@@ -1037,7 +1064,7 @@
         }
         qualities.sort(function (a, b) { return b.quality - a.quality; });
         var stream = {
-          url: ctx.hls(defaultItem.file),
+          url: mediaUrl(defaultItem.file),
           quality: map,
           qualityMax: qmax,
           qualities: qualities,
@@ -2367,6 +2394,7 @@
       rezkaName: trim(str('sourcehub_rezka_name', '')) || trim(str('online_mod_rezka2_name', '')),
       rezkaPassword: str('sourcehub_rezka_password', '') || str('online_mod_rezka2_password', ''),
       hidePremiumVoices: boolVal(st.get('sourcehub_hide_premium_voices', true), true),
+      rezkaDirect: boolVal(st.get('sourcehub_rezka_direct', true), true),
       enabled: en
     };
   }
@@ -3878,6 +3906,11 @@
         component: 'sourcehub',
         param: { name: 'sourcehub_enable_rezka', type: 'trigger', 'default': true },
         field: { name: 'Включить HDrezka' }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_rezka_direct', type: 'trigger', 'default': true },
+        field: { name: 'HDrezka: прямой поток', description: 'Видео идёт напрямую с CDN HDrezka (он отдаёт CORS), минуя прокси — быстрее и не расходует лимит запросов Worker. Выключите, если на устройстве прямой поток не открывается.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
