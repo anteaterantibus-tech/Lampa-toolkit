@@ -1973,11 +1973,16 @@
         var cached = ctx.get('sourcehub_health_cache', null);
         if (cached && cached.results) {
           healthState = cached.results;
-          if (Date.now() - (cached.ts || 0) < 5 * 60 * 1000) return;
+          var hasBad = false;
+          for (var hk in cached.results) {
+            if (Object.prototype.hasOwnProperty.call(cached.results, hk) && cached.results[hk] && !cached.results[hk].ok) { hasBad = true; break; }
+          }
+          if (!hasBad && Date.now() - (cached.ts || 0) < 5 * 60 * 1000) return;
         }
       } catch (e) {}
       if (healthLoading) return;
       healthLoading = true;
+      updateHeader();
       var hctx = createBrowserContext();
       healthCheck(hctx, { all: true }, function (res) {
         if (destroyed) return;
