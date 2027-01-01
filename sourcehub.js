@@ -97,6 +97,22 @@
     if (q >= 1440) return '1440p';
     return q + 'p';
   }
+  function resolutionQuality(width, height) {
+    var w = parseInt(width, 10) || 0;
+    var h = parseInt(height, 10) || 0;
+    var q = h;
+    if (w) {
+      var wq = 0;
+      if (w >= 3800) wq = 2160;
+      else if (w >= 2500) wq = 1440;
+      else if (w >= 1900) wq = 1080;
+      else if (w >= 1200) wq = 720;
+      else if (w >= 850) wq = 480;
+      else if (w >= 640) wq = 360;
+      if (wq > q) q = wq;
+    }
+    return q;
+  }
   function buildQualityMap(items, minQuality) {
     // items: [{quality:Number, file:String, label:String?}]
     var seen = {};
@@ -988,7 +1004,9 @@
         if (!m) continue;
         var attrs = m[1];
         var res = attrs.match(/RESOLUTION=(\d+)x(\d+)/i);
+        var width = res ? parseInt(res[1], 10) : 0;
         var height = res ? parseInt(res[2], 10) : 0;
+        var quality = resolutionQuality(width, height);
         var band = attrs.match(/BANDWIDTH=(\d+)/i);
         // next non-comment line is URI
         var uri = '';
@@ -1002,14 +1020,14 @@
         if (!uri) continue;
         var abs;
         try { abs = new URL(uri, absBase).href; } catch (e) { continue; }
-        if (!height) {
+        if (!quality) {
           // try quality name like QUALITY=full/hd etc.
-          if (/QUALITY=full/i.test(attrs)) height = 1080;
-          else if (/QUALITY=quad/i.test(attrs)) height = 1440;
-          else if (/QUALITY=ultra/i.test(attrs)) height = 2160;
-          else if (/QUALITY=hd/i.test(attrs)) height = 720;
+          if (/QUALITY=full/i.test(attrs)) quality = 1080;
+          else if (/QUALITY=quad/i.test(attrs)) quality = 1440;
+          else if (/QUALITY=ultra/i.test(attrs)) quality = 2160;
+          else if (/QUALITY=hd/i.test(attrs)) quality = 720;
         }
-        if (height) out.push({ quality: height, file: abs });
+        if (quality) out.push({ quality: quality, file: abs });
       }
       return out;
     }
@@ -1247,12 +1265,10 @@
         var m;
         while ((m = re.exec(t))) {
           var tag = m[0];
+          var w = tag.match(/\bwidth="(\d+)"/i);
           var h = tag.match(/\bheight="(\d+)"/i);
-          if (h) { var q = parseInt(h[1], 10); if (q > maxH) maxH = q; }
-          else {
-            var w = tag.match(/\bwidth="(\d+)"/i);
-            if (w) { var q2 = Math.round(parseInt(w[1], 10) * 9 / 16); if (q2 > maxH) maxH = q2; }
-          }
+          var q = resolutionQuality(w ? w[1] : 0, h ? h[1] : 0);
+          if (q > maxH) maxH = q;
         }
         if (!maxH) {
           // MPD bandwidth heuristics: find codecs/resolution; default 1080 if manifest exists
