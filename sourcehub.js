@@ -2170,6 +2170,10 @@
     try { return !!(L.Platform && L.Platform.is && L.Platform.is('android')); } catch (e) { return false; }
   }
 
+  function hasDashSupport() {
+    try { return typeof dashjs !== 'undefined' && dashjs && dashjs.MediaPlayer; } catch (e) { return false; }
+  }
+
   function isAnimeContent(card) {
     try {
       if (!card) return false;
@@ -2197,8 +2201,9 @@
     var en = {
       rezka: boolVal(st.get('sourcehub_enable_rezka', true), true),
       cdnvideohub: boolVal(st.get('sourcehub_enable_cdnvideohub', true), true),
-      // Collaps is DASH/VP9/AV1; Android TV players usually hang on it.
-      collaps: boolVal(st.get('sourcehub_enable_collaps', true), true) && !isAndroidDevice(),
+      // Collaps is DASH/VP9/AV1; Android TV players usually hang on it and
+      // without dash.js in Lampa playback is impossible at all.
+      collaps: boolVal(st.get('sourcehub_enable_collaps', true), true) && !isAndroidDevice() && hasDashSupport(),
       anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
     };
     var savedProxy = trim(str('sourcehub_proxy', ''));
@@ -3390,7 +3395,7 @@
       L.SettingsApi.addParam({
         component: 'sourcehub',
         param: { name: 'sourcehub_enable_collaps', type: 'trigger', 'default': true },
-        field: { name: 'Включить Collaps (DASH)', description: 'На Android-приставках отключается автоматически — плеер не тянет DASH/VP9.' }
+        field: { name: 'Включить Collaps (DASH)', description: 'На Android-приставках и без поддержки dash.js в Lampa отключается автоматически — иначе плеер зависает на загрузке.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
