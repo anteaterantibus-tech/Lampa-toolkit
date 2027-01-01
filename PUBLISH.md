@@ -1,6 +1,6 @@
 # Как выложить на GitHub
 
-Репозиторий уже подготовлен локально: `D:\PROJECT\OpenCode\Misc\lampa-toolkit`.
+Репозиторий уже подготовлен локально: `D:\PROJECT\OpenCode\Lampa\lampa-toolkit`.
 Внутри лежит готовый git-репозиторий с одним коммитом.
 
 Нужен твой GitHub-аккаунт: на машине нет `gh`, и remote пока не задан.
@@ -26,7 +26,7 @@ Git Credential Manager откроет вход в GitHub (или попроси�
 ### Вариант Б — вручную
 
 ```powershell
-cd D:\PROJECT\OpenCode\Misc\lampa-toolkit
+cd D:\PROJECT\OpenCode\Lampa\lampa-toolkit
 git remote add origin https://github.com/<USER>/lampa-toolkit.git
 git push -u origin main
 ```
