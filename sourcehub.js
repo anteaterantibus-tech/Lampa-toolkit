@@ -692,8 +692,9 @@
         while ((m = epRe.exec(eps))) {
           var sid2 = attr(m[2], 'data-season_id') || attr(m[0], 'data-season_id');
           var eid = attr(m[2], 'data-episode_id') || attr(m[0], 'data-episode_id');
-          if (!eid) continue;
+          if (!eid || !sid2) continue;
           addSeason(sid2, 'Сезон ' + sid2);
+          if (!seasonMap[sid2]) continue;
           seasonMap[sid2].episodes.push({ id: eid, title: decodePlain(m[3]) || ('Серия ' + eid) });
         }
         // Sort seasons numerically if possible
@@ -1295,7 +1296,7 @@
                     done(null, nodes);
                   }
                 });
-              })(seasons[i]);
+              })(season);
             });
             if (!root.length) return cb(null, null);
             cb(null, {
