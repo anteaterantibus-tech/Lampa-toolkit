@@ -3236,9 +3236,60 @@
       node._item.find('.sourcehub-item__qualities').html(html);
     }
 
+    function refreshNodeItemInPlace(node) {
+      if (!node || !node._item || !node._item.length) return;
+      try {
+        var fresh = $(nodeItem(node)).html();
+        node._item.html(fresh);
+      } catch (e) {}
+    }
+
+    function refreshContinueBlock() {
+      var root = scroll.render();
+      var list = root.find('.sourcehub-list').first();
+      var old = root.find('.sourcehub-item--continue');
+      var hadFocus = old.length && document.activeElement && old[0] === document.activeElement;
+      var next = null;
+      try { next = makeContinueItem(); } catch (e) {}
+      if (old.length) {
+        if (next) old.first().replaceWith(next);
+        old.slice(1).remove();
+        if (!next) old.remove();
+      } else if (next) {
+        if (list.length) list.prepend(next); else root.prepend(next);
+      }
+      if (hadFocus) {
+        var target = next || root.find('.selector').first();
+        if (target && target.length) { try { Navigator.focus(target[0]); } catch (e) {} }
+      }
+    }
+
+    // Returning from the player: re-read progress from Lampa's timeline storage
+    // and refresh the visible list in place (keeps focus and scroll position).
+    function refreshOnResume() {
+      timelineSnapCache = null;
+      timelineSnapTime = 0;
+      try {
+        if (stack.length === 0) {
+          if (status === 'results' || status === 'empty') refreshContinueBlock();
+          return;
+        }
+        var screen = stack[stack.length - 1];
+        if (screen && screen.nodes && screen.nodes.length) {
+          var nodes = screen.nodes;
+          for (var i = 0; i < nodes.length; i++) {
+            var n = nodes[i];
+            if (!n) continue;
+            if (n.type === 'play') n.timeline = null;
+            refreshNodeItemInPlace(n);
+          }
+        }
+      } catch (e) {}
+    }
+
     function refreshNodeTimelineUi(node) {
       if (!node || !node._item || !node._item.length) return;
-      var view = node.timeline || timelineViewForNode(node);
+      var view = timelineViewForNode(node) || node.timeline;
       if (!view) return;
       var pct = view.percent > 0 ? Math.min(100, Math.max(0, view.percent)) : 0;
       var metaText = node.meta || '';
@@ -3262,7 +3313,7 @@
 
     function setNodeTimeline(node, mode) {
       timelineSnapCache = null;
-      var view = node.timeline || timelineViewForNode(node);
+      var view = timelineViewForNode(node) || node.timeline;
       if (!view || !view.hash) return;
       if (mode === 'clear') {
         view.percent = 0;
@@ -3282,7 +3333,7 @@
     }
 
     function openNodeMenu(node, item) {
-      var view = node.timeline || timelineViewForNode(node);
+      var view = timelineViewForNode(node) || node.timeline;
       if (!view || !view.hash) {
         try { L.Noty.show('Не удалось определить прогресс просмотра'); } catch (e) {}
         return;
@@ -3290,6 +3341,7 @@
       var enabled = 'content';
       try { if (L.Controller && L.Controller.enabled) enabled = L.Controller.enabled().name || 'content'; } catch (e) {}
       var items = [
+        { title: 'Смотреть сначала', timeplay: true },
         { title: 'Сбросить тайм-код', timeclear: true },
         { title: 'Отметить посмотренным', timefull: true }
       ];
@@ -3303,6 +3355,10 @@
             if (a && a.timeclear) setNodeTimeline(node, 'clear');
             if (a && a.timefull) setNodeTimeline(node, 'full');
             restore();
+            if (a && a.timeplay) {
+              setNodeTimeline(node, 'clear');
+              enterNode(node, node._item || item);
+            }
           }
         });
       } catch (e) {
@@ -3581,7 +3637,7 @@
         var cell = {
           title: n.title || 'Серия',
           hls_type: 'hlsjs',
-          timeline: n.timeline || timelineViewForNode(n) || undefined
+          timeline: timelineViewForNode(n) || n.timeline || undefined
         };
         cell.url = function (call) {
           function finish(err, stream) {
@@ -3616,13 +3672,15 @@
       try {
         if (movie.raw && movie.raw.id && L.Favorite && L.Favorite.add) L.Favorite.add('history', movie.raw, 100);
       } catch (e) {}
+      var freshTimeline = null;
+      try { freshTimeline = timelineViewForNode(node); } catch (e) {}
       var play = {
         url: stream.url,
         quality: stream.quality || undefined,
         title: stream.title || node.title || movie.title,
         subtitles: stream.subtitles || false,
         hls_type: 'hlsjs',
-        timeline: node.timeline || timelineViewForNode(node) || undefined
+        timeline: freshTimeline || node.timeline || undefined
       };
       if (stream.provider) play.provider = stream.provider;
       if (stream.tracks && stream.tracks.length) play.translate = { tracks: stream.tracks };
@@ -3754,6 +3812,14 @@
       try { files.appendHead(header); } catch (e) {}
       try { scroll.body().addClass('torrent-list sourcehub-scroll'); } catch (e) {}
       try { scroll.minus(files.render().find('.explorer__files-head')); } catch (e) {}
+      try {
+        if (L.Listener && typeof L.Listener.follow === 'function') {
+          L.Listener.follow('state:changed', function (e) {
+            if (destroyed || !e || e.target !== 'timeline' || e.reason !== 'update') return;
+            try { refreshOnResume(); } catch (err) {}
+          });
+        }
+      } catch (e) {}
     };
 
     this.create = function () { return this.render(); };
@@ -3791,6 +3857,7 @@
         L.Controller.toggle('content');
         startSearch();
       } else {
+        refreshOnResume();
         L.Controller.toggle('content');
       }
     };
