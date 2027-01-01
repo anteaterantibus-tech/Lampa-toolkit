@@ -387,13 +387,13 @@ async function handleHls(request, url, env) {
     });
   }
 
-  const body = await res.arrayBuffer();
   const headersOut = Object.assign({ 'Content-Type': contentType || 'application/octet-stream' }, common);
   const cr = res.headers.get('content-range');
   const ar = res.headers.get('accept-ranges');
   if (cr) headersOut['Content-Range'] = cr;
   if (ar) headersOut['Accept-Ranges'] = ar;
-  return new Response(body, { status: res.status, headers: headersOut });
+  // Stream the segment body straight through instead of buffering it in the Worker.
+  return new Response(res.body, { status: res.status, headers: headersOut });
 }
 
 export default {

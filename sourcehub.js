@@ -114,9 +114,9 @@
     if (!list.length) return null;
     var map = {};
     for (var j = 0; j < list.length; j++) map[list[j].label] = list[j].file;
-    var defaultItem = null;
-    for (var k = 0; k < list.length; k++) if (list[k].quality === 1080) { defaultItem = list[k]; break; }
-    if (!defaultItem) defaultItem = list[0];
+    // Default to the lowest quality >= minQuality (stable 1080p instead of heavy 4K/1440p),
+    // but keep the full quality map available in the player.
+    var defaultItem = list[list.length - 1];
     return { map: map, url: defaultItem.file, max: list[0].quality, defaultLabel: defaultItem.label };
   }
 
