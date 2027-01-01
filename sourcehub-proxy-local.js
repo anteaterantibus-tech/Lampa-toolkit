@@ -114,8 +114,17 @@ async function handleProxy(req, res) {
   sendJson(res, { ok: true, status: r.status, headers: outHeaders, setCookie, body });
 }
 
+function proxyStreamExt(target) {
+  try {
+    const pathname = new URL(target).pathname;
+    const m = pathname.match(/\.([a-z0-9]{1,5})$/i);
+    if (m) return '.' + m[1].toLowerCase();
+  } catch (e) {}
+  return '';
+}
+
 function proxyStreamUrl(origin, target, token) {
-  let u = origin + '/hls?u=' + encodeURIComponent(target);
+  let u = origin + '/hls' + proxyStreamExt(target) + '?u=' + encodeURIComponent(target);
   if (token) u += '&token=' + encodeURIComponent(token);
   return u;
 }
@@ -203,7 +212,7 @@ const server = http.createServer((req, res) => {
     handleProxy(req, res);
     return;
   }
-  if (url.pathname === '/hls' || url.pathname === '/hls.m3u8') {
+  if (/^\/hls(?:\.[a-z0-9]+)?$/i.test(url.pathname)) {
     if (!checkToken(req, url)) return sendJson(res, { ok: false, error: 'proxy_token' }, 403);
     handleHls(req, res, url);
     return;

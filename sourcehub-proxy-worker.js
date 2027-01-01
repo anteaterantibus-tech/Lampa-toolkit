@@ -325,8 +325,17 @@ async function handleProxy(request, url, env) {
 // HLS proxy
 // ---------------------------------------------------------------------------
 
+function proxyStreamExt(target) {
+  try {
+    const pathname = new URL(target).pathname;
+    const m = pathname.match(/\.([a-z0-9]{1,5})$/i);
+    if (m) return '.' + m[1].toLowerCase();
+  } catch (e) {}
+  return '';
+}
+
 function proxyStreamUrl(origin, target, token) {
-  let u = origin + '/hls?u=' + encodeURIComponent(target);
+  let u = origin + '/hls' + proxyStreamExt(target) + '?u=' + encodeURIComponent(target);
   if (token) u += '&token=' + encodeURIComponent(token);
   return u;
 }
@@ -609,13 +618,13 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 3 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 4 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleProxy(request, url, env);
     }
-    if (url.pathname === '/hls' || url.pathname === '/hls.m3u8') {
+    if (/^\/hls(?:\.[a-z0-9]+)?$/i.test(url.pathname)) {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleHls(request, url, env);
     }
