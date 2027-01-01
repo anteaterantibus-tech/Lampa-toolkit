@@ -475,6 +475,175 @@ function fetchSegmentHedged(target, headers) {
   });
 }
 
+// Raw TLS/HTTP/1.1 GET for media segments. Cloudflare's fetch() intermittently stalls
+// (headers arrive, body never streams) on some video CDNs; a fresh socket per attempt
+// over cloudflare:sockets bypasses fetch's connection pool.
+async function rawHttpGetOnce(urlObj, requestHeaders) {
+  const isHttps = urlObj.protocol === 'https:';
+  const hostname = urlObj.hostname;
+  const port = urlObj.port ? parseInt(urlObj.port, 10) : (isHttps ? 443 : 80);
+  const path = (urlObj.pathname || '/') + (urlObj.search || '');
+  const lower = {};
+  for (const k of Object.keys(requestHeaders || {})) lower[k.toLowerCase()] = requestHeaders[k];
+  const h = {
+    'Host': hostname + (((isHttps && port !== 443) || (!isHttps && port !== 80)) ? ':' + port : ''),
+    'User-Agent': lower['user-agent'] || DEFAULT_UA,
+    'Accept': lower['accept'] || '*/*',
+    'Accept-Encoding': 'identity',
+    'Connection': 'close'
+  };
+  if (lower['range']) h['Range'] = lower['range'];
+  let head = 'GET ' + path + ' HTTP/1.1\r\n';
+  for (const k of Object.keys(h)) head += k + ': ' + h[k] + '\r\n';
+  head += '\r\n';
+
+  const HEADER_TIMEOUT = 5000;
+  const IDLE_TIMEOUT = 4000;
+  const TOTAL_TIMEOUT = 25000;
+  const MAX_BYTES = 24 * 1024 * 1024;
+
+  const socket = connect({ hostname, port }, { secureTransport: isHttps ? 'on' : 'off', allowHalfOpen: true });
+  let reader = null;
+  let writer = null;
+  try {
+    writer = socket.writable.getWriter();
+    await writer.write(enc.encode(head));
+    reader = socket.readable.getReader();
+    const started = Date.now();
+    let headBuf = new Uint8Array(0);
+    let headerEnd = -1;
+    let parsed = null;
+    const bodyChunks = [];
+    let bodyLen = 0;
+    let complete = false;
+    const headerDeadline = started + HEADER_TIMEOUT;
+
+    const readStep = async (ms) => {
+      let timer = null;
+      const timeout = new Promise(function (_, reject) {
+        timer = setTimeout(function () { reject(new Error('raw_timeout')); }, Math.max(1, ms));
+      });
+      try {
+        return await Promise.race([reader.read(), timeout]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    while (!complete) {
+      const nowMs = Date.now();
+      if (nowMs - started > TOTAL_TIMEOUT) throw new Error('raw_total_timeout');
+      const waitMs = parsed
+        ? Math.min(IDLE_TIMEOUT, TOTAL_TIMEOUT - (nowMs - started))
+        : Math.min(headerDeadline - nowMs, TOTAL_TIMEOUT);
+      if (waitMs <= 0) throw new Error(parsed ? 'raw_idle_timeout' : 'raw_header_timeout');
+      let step;
+      try {
+        step = await readStep(waitMs);
+      } catch (e) {
+        throw new Error(parsed ? 'raw_idle_timeout' : 'raw_header_timeout');
+      }
+      if (step.done) break;
+      const value = step.value;
+      if (!value || !value.length) continue;
+      if (headerEnd < 0) {
+        const merged = new Uint8Array(headBuf.length + value.length);
+        merged.set(headBuf, 0);
+        merged.set(value, headBuf.length);
+        headBuf = merged;
+        headerEnd = findHeaderEnd(headBuf);
+        if (headerEnd < 0) {
+          if (headBuf.length > 65536) throw new Error('raw_bad_headers');
+          continue;
+        }
+        parsed = parseRawHeaders(bytesToStr(headBuf.subarray(0, headerEnd)));
+        if (!parsed.status) throw new Error('raw_bad_response');
+        if (parsed.status >= 301 && parsed.status <= 308) break;
+        const rest = headBuf.subarray(headerEnd + 4);
+        if (rest.length) { bodyChunks.push(rest.slice()); bodyLen += rest.length; }
+      } else {
+        bodyChunks.push(value);
+        bodyLen += value.length;
+      }
+      if (bodyLen > MAX_BYTES) throw new Error('segment_too_big');
+      if (parsed) {
+        const clHeader = parsed.headers['content-length'];
+        const te = parsed.headers['transfer-encoding'] || '';
+        if (clHeader && !/chunked/i.test(te)) {
+          const cl = parseInt(clHeader, 10);
+          if (!isNaN(cl) && bodyLen >= cl) complete = true;
+        }
+      }
+    }
+    if (!parsed) throw new Error('raw_no_headers');
+    if (parsed.status >= 301 && parsed.status <= 308) {
+      return { status: parsed.status, headers: parsed.headers, body: new Uint8Array(0) };
+    }
+    let body = concatBytes(bodyChunks);
+    const te = parsed.headers['transfer-encoding'] || '';
+    if (/chunked/i.test(te)) body = decodeChunked(body);
+    const clHeader = parsed.headers['content-length'];
+    if (clHeader && !/chunked/i.test(te)) {
+      const cl = parseInt(clHeader, 10);
+      if (!isNaN(cl) && body.length !== cl) throw new Error('raw_short_body');
+    }
+    return { status: parsed.status, headers: parsed.headers, body: body };
+  } finally {
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    try { if (writer) await writer.close(); } catch (e) {}
+    try { await socket.close(); } catch (e) {}
+  }
+}
+
+async function fetchSegmentRaw(target, requestHeaders) {
+  let current = target;
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    let res = null;
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const urlObj = new URL(current);
+        if (urlObj.protocol !== 'https:' && urlObj.protocol !== 'http:') throw new Error('bad_protocol');
+        res = await rawHttpGetOnce(urlObj, requestHeaders);
+        break;
+      } catch (e) {
+        lastErr = String((e && e.message) || e || 'raw_failed');
+        res = null;
+      }
+    }
+    if (!res) throw new Error(lastErr || 'raw_failed');
+    if (res.status >= 301 && res.status <= 308 && res.headers.location) {
+      current = new URL(res.headers.location, current).href;
+      continue;
+    }
+    const hdrs = new Headers();
+    for (const k of Object.keys(res.headers || {})) {
+      if (k === 'set-cookie' || k === 'transfer-encoding' || k === 'connection' || k === 'content-encoding' || k === 'content-length') continue;
+      try { hdrs.set(k, res.headers[k]); } catch (e) {}
+    }
+    hdrs.set('content-length', String(res.body.length));
+    return { status: res.status, headers: hdrs, body: res.body, url: current };
+  }
+  throw new Error('raw_too_many_redirects');
+}
+
+const rawHostState = new Map();
+
+function shouldTryRawFirst(host) {
+  const st = rawHostState.get(host);
+  if (!st) return true;
+  if (st.fails >= 2 && Date.now() - st.lastFail < 10 * 60 * 1000) return false;
+  return true;
+}
+
+function noteRawResult(host, ok) {
+  const st = rawHostState.get(host) || { fails: 0, lastFail: 0 };
+  if (ok) st.fails = 0;
+  else { st.fails++; st.lastFail = Date.now(); }
+  if (rawHostState.size > 50) rawHostState.clear();
+  rawHostState.set(host, st);
+}
+
 async function fetchTextWithTimeout(target, options, ms) {
   const ctrl = new AbortController();
   const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 8000);
@@ -519,11 +688,37 @@ async function handleHls(request, url, env) {
     });
   }
 
-  let out;
-  try {
-    out = await fetchSegmentHedged(target, headers);
-  } catch (e) {
-    return json({ ok: false, error: String(e && e.message || e || 'fetch_failed') }, 502);
+  let out = null;
+  let rawErr = null;
+  let host = '';
+  try { host = new URL(target).hostname.toLowerCase(); } catch (e) {}
+  // Raw sockets only for HDrezka's voidboost CDN, where fetch() stalls most often.
+  // Other CDNs (CDNVideoHub) work fine with regular fetch and should not wait on sockets.
+  const preferRaw = /(^|\.)stream\.voidboost\.one$/.test(host) && shouldTryRawFirst(host);
+  if (preferRaw) {
+    try {
+      out = await fetchSegmentRaw(target, headers);
+      noteRawResult(host, true);
+    } catch (eRaw) {
+      rawErr = eRaw;
+      noteRawResult(host, false);
+    }
+  }
+  if (!out) {
+    try {
+      out = await fetchSegmentHedged(target, headers);
+    } catch (e) {
+      if (!preferRaw) {
+        try {
+          out = await fetchSegmentRaw(target, headers);
+        } catch (eRaw2) {
+          rawErr = eRaw2;
+        }
+      }
+      if (!out) {
+        return json({ ok: false, error: (rawErr ? 'raw:' + String(rawErr.message || rawErr) + ' ' : '') + 'fetch:' + String(e && e.message || e || 'fetch_failed') }, 502);
+      }
+    }
   }
   const resHeaders = out.headers;
   const contentType = resHeaders.get('content-type') || '';
@@ -771,7 +966,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 8 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 10 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
