@@ -1683,6 +1683,27 @@
     try { return !!(L.Platform && L.Platform.is && L.Platform.is('android')); } catch (e) { return false; }
   }
 
+  function isAnimeContent(card) {
+    try {
+      if (!card) return false;
+      var lang = String(card.original_language || '').toLowerCase();
+      if (lang === 'ja') return true;
+      var genres = card.genres || [];
+      var names = [];
+      var hasAnimation = false;
+      for (var i = 0; i < genres.length; i++) {
+        var g = genres[i] || {};
+        var nm = String(g.name || '').toLowerCase();
+        if (nm) names.push(nm);
+        if (g.id === 16 || /анимац|мультфильм|animation/.test(nm)) hasAnimation = true;
+      }
+      if (names.join(' ').indexOf('аниме') !== -1 || names.join(' ').indexOf('anime') !== -1) return true;
+      if (card.genre_ids && card.genre_ids.indexOf && card.genre_ids.indexOf(16) !== -1) hasAnimation = true;
+      if (hasAnimation && (lang === 'ja' || lang === 'zh' || lang === 'ko' || lang === 'cn')) return true;
+      return false;
+    } catch (e) { return false; }
+  }
+
   function getBrowserSettings() {
     var st = L.Storage;
     function str(key, def) { var v = st.get(key, def); return v === undefined || v === null ? def : String(v); }
@@ -1910,6 +1931,7 @@
     var header = $('<div class="sourcehub-head"></div>');
     var ctx = createBrowserContext();
     var movie = movieInfo(object && object.movie);
+    if (!isAnimeContent(movie.raw)) ctx.settings.enabled.anilibria = false;
     var initialized = false;
     var started = false;
     var destroyed = false;
@@ -2005,7 +2027,8 @@
       healthLoading = true;
       updateHeader();
       var hctx = createBrowserContext();
-      healthCheck(hctx, { all: true }, function (res) {
+      hctx.settings.enabled = ctx.settings.enabled;
+      healthCheck(hctx, {}, function (res) {
         if (destroyed) return;
         healthLoading = false;
         healthState = res;
