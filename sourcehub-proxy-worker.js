@@ -384,7 +384,9 @@ async function handleHls(request, url, env) {
   const finalUrl = res.url || target;
   const contentType = res.headers.get('content-type') || '';
   const isPlaylist = /mpegurl|m3u8/i.test(contentType) || /\.m3u8(\?|$)/i.test(target);
-  const common = Object.assign({ 'Cache-Control': 'no-store' }, corsHeaders());
+  // no-transform prevents Cloudflare from Brotli-compressing the playlist:
+  // native TV HLS players (LG/webOS, etc.) cannot decode content-encoding: br.
+  const common = Object.assign({ 'Cache-Control': 'no-store, no-transform' }, corsHeaders());
 
   if (isPlaylist) {
     const text = await res.text();
@@ -618,7 +620,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 4 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 5 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
