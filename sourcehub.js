@@ -797,6 +797,7 @@
             return {
               type: 'play',
               provider: 'HDrezka',
+              isEpisode: true,
               season: sn,
               episode: en,
               title: ep.title || ('Серия ' + ep.id),
@@ -1158,6 +1159,7 @@
                             nodes.push({
                               type: 'play',
                               provider: 'CDNVideoHub',
+                              isEpisode: true,
                               season: parseInt(ep.season, 10) || 1,
                               episode: parseInt(ep.episode, 10) || 1,
                               title: 'Серия ' + (ep.episode || '?'),
@@ -1341,6 +1343,7 @@
                       nodes.push({
                         type: 'play',
                         provider: 'Collaps',
+                        isEpisode: true,
                         qualities: cq,
                         season: parseInt(s.season, 10) || 1,
                         episode: parseInt(ep.episode, 10) || 1,
@@ -1528,6 +1531,7 @@
               return {
                 type: 'play',
                 provider: 'AniLibria',
+                isEpisode: true,
                 qualities: [{ label: '1080p', quality: 1080, paid: false }],
                 season: 1,
                 episode: parseInt(num, 10) || (idx + 1),
@@ -2420,6 +2424,46 @@
       return (err && err.provider) || (node && node.provider) || (typeof node === 'string' ? node : '') || 'источник';
     }
 
+    function buildEpisodePlaylist(currentNode, currentPlay) {
+      var screen = stack.length ? stack[stack.length - 1] : null;
+      var nodes = screen && screen.nodes ? screen.nodes : [];
+      var episodes = nodes.filter(function (n) { return n && n.type === 'play' && n.isEpisode; });
+      if (episodes.length <= 1) return null;
+      var playlist = [];
+      episodes.forEach(function (n) {
+        if (n === currentNode) { playlist.push(currentPlay); return; }
+        var cell = {
+          title: n.title || 'Серия',
+          timeline: n.timeline || timelineViewForNode(n) || undefined
+        };
+        cell.url = function (call) {
+          function finish(err, stream) {
+            if (!err && stream && stream.url) {
+              if (!n._cachedStream) n._cachedStream = stream;
+              cell.url = stream.url;
+              cell.quality = stream.quality || undefined;
+              cell.subtitles = stream.subtitles || false;
+              if (stream.tracks && stream.tracks.length) cell.translate = { tracks: stream.tracks };
+              if (stream.title) cell.title = stream.title;
+              if (n.timeline) cell.timeline = n.timeline;
+              if (stream.qualities && stream.qualities.length) {
+                n.qualities = stream.qualities;
+                updateNodeQualities(n);
+              }
+              call();
+            } else {
+              cell.url = '';
+              call();
+            }
+          }
+          if (n._cachedStream) return setTimeout(function () { finish(null, n._cachedStream); }, 0);
+          try { n.play(finish); } catch (e) { finish(e); }
+        };
+        playlist.push(cell);
+      });
+      return playlist;
+    }
+
     function playStream(stream, node, item) {
       try {
         if (movie.raw && movie.raw.id && L.Favorite && L.Favorite.add) L.Favorite.add('history', movie.raw, 100);
@@ -2433,8 +2477,12 @@
       };
       if (stream.provider) play.provider = stream.provider;
       if (stream.tracks && stream.tracks.length) play.translate = { tracks: stream.tracks };
+      var playlist = null;
+      try { playlist = buildEpisodePlaylist(node, play); } catch (e) {}
+      if (playlist && playlist.length > 1) play.playlist = playlist;
       try {
         L.Player.play(play);
+        if (L.Player.playlist) L.Player.playlist(playlist && playlist.length > 1 ? playlist : [play]);
       } catch (e) {
         showErrorModal('Ошибка плеера', 'Не удалось открыть видео в плеере: ' + errorText(e));
       }
