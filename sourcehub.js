@@ -917,11 +917,20 @@
       }
       // HDrezka quality labels are not always true (e.g. "1080p" may serve 720p).
       // Probe the real resolution from the first HLS segment for each candidate.
+      // In badge-only mode just probe the highest label (enough for the poster quality).
+      var probeItems = items;
+      if (ctx.settings && ctx.settings.badgeOnly) {
+        var topItem = items[0];
+        for (var ti = 1; ti < items.length; ti++) {
+          if (items[ti].quality > topItem.quality) topItem = items[ti];
+        }
+        probeItems = [topItem];
+      }
       var probed = [];
       var idx = 0;
       function step() {
-        if (idx >= items.length) return finish();
-        var it = items[idx++];
+        if (idx >= probeItems.length) return finish();
+        var it = probeItems[idx++];
         probeHlsResolution(ctx, it.file, function (pr) {
           var realQ = pr && pr.quality ? pr.quality : it.quality;
           probed.push({ file: it.file, quality: realQ, label: qualityName(realQ), sourceQuality: it.quality });
@@ -1978,9 +1987,10 @@
     return '';
   }
 
-  function makeLookupContext(settings, storage, minQuality) {
+  function makeLookupContext(settings, storage, minQuality, extra) {
     var st = extend({}, settings);
     st.minQuality = minQuality;
+    if (extra) extend(st, extra);
     return makeContext({
       settings: st,
       get: function (key, def) {
@@ -2009,7 +2019,7 @@
       movie.imdb_id = info.imdb_id;
       movie.kinopoisk_id = info.kinopoisk_id;
       movie.id = info.id;
-      var guard = setTimeout(function () { done(0); }, 10000);
+      var guard = setTimeout(function () { done(0); }, 14500);
       function finish(q) { clearTimeout(guard); done(q); }
 
       function afterIds() {
@@ -2034,11 +2044,11 @@
           fastDone = true;
           if (best >= 1080 || !en.rezka) return finish(best);
           if (!info.title && !info.original_title) return finish(best);
-          var ctxRez = makeLookupContext(settings, storage, 720);
+          var ctxRez = makeLookupContext(settings, storage, 720, { badgeOnly: true });
           var rezDone = false;
           var rezTimer = setTimeout(function () {
             if (!rezDone) { rezDone = true; finish(best); }
-          }, 6000);
+          }, 10500);
           try {
             Rezka.search(ctxRez, movie, function (err, res) {
               if (rezDone) return;
@@ -3406,7 +3416,7 @@
   // Poster quality badges (Lampa cards)
   // =========================================================================
 
-  var CARD_QUALITY_CACHE_KEY = 'sourcehub_card_quality_cache_v2';
+  var CARD_QUALITY_CACHE_KEY = 'sourcehub_card_quality_cache_v3';
   var CARD_QUALITY_TTL = 24 * 60 * 60 * 1000;
   var CARD_QUALITY_NEGATIVE_TTL = 2 * 60 * 60 * 1000;
 
