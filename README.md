@@ -1,10 +1,18 @@
 # Lampa Toolkit
 
-Небольшие открытые плагины для [Lampa](https://lampa.mx/), которые решают конкретные бытовые проблемы: понятные сообщения об ошибках, зависания встроенного плеера и скрытое поле куки для HDrezka.
+Небольшие открытые плагины для [Lampa](https://lampa.mx/), которые решают конкретные бытовые проблемы: понятные сообщения об ошибках, зависания встроенного плеера, скрытое поле куки для HDrezka и бесплатные онлайн-источники 1080p+.
 
-Все плагины — обычные `*.js`, без серверной части. Никакой телеметрии и передачи логинов/паролей.
+Плагины — обычные `*.js`, без телеметрии и передачи логинов/паролей. Исключение — SourceHub 1080+: для HDrezka и CDNVideoHub используется собственный прокси-слой (Cloudflare Worker или локальный Node-сервер), код которого лежит в этом же репозитории.
 
 ## Плагины
+
+### SourceHub 1080+
+Сборник бесплатных онлайн-источников в качестве 1080p и выше: **HDrezka** (бесплатный аккаунт), **CDNVideoHub**, **Collaps** (DASH), **AniLibria** (аниме). Показывает только источники, где реально есть видео 1080p+; автопереключения нет. Есть проверка источников, понятные ошибки и собственный прокси-слой против CORS/403.
+
+- Плагин: `sourcehub.js`
+- Прокси для Cloudflare Workers: `sourcehub-proxy-worker.js`
+- Локальный прокси на Node.js: `sourcehub-proxy-local.js`
+- Подробная инструкция: [SOURCEHUB.md](SOURCEHUB.md)
 
 ### Friendly Errors
 Переводит ошибки Online Mod в понятный текст вместо простыни HTML.
@@ -62,7 +70,20 @@ HDrezka ✓   Filmix ✓
 
 ## Установка
 
-Готовые ссылки для этого репозитория (jsDelivr):
+Актуальные ссылки (GitHub Pages, всегда последняя версия из `main`):
+
+```
+https://anteaterantibus-tech.github.io/Lampa-toolkit/friendly-errors.js
+https://anteaterantibus-tech.github.io/Lampa-toolkit/anti-stall.js
+https://anteaterantibus-tech.github.io/Lampa-toolkit/hdrezka-cookie-field.js
+https://anteaterantibus-tech.github.io/Lampa-toolkit/source-badges.js
+https://anteaterantibus-tech.github.io/Lampa-toolkit/poster-mirror.js
+https://anteaterantibus-tech.github.io/Lampa-toolkit/sourcehub.js
+```
+
+Для `sourcehub.js` также нужен прокси-слой и настройка — см. [SOURCEHUB.md](SOURCEHUB.md).
+
+Старые версии через jsDelivr:
 
 ```
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.13/friendly-errors.js
@@ -70,7 +91,6 @@ https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.13/anti-stal
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.13/hdrezka-cookie-field.js
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.13/source-badges.js
 https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.13/poster-mirror.js
-https://cdn.jsdelivr.net/gh/anteaterantibus-tech/Lampa-toolkit@v1.0.7
 ```
 
 1. Опубликуйте этот репозиторий на GitHub (см. `PUBLISH.md`) или используйте свой хостинг.
@@ -91,6 +111,7 @@ https://cdn.jsdelivr.net/gh/<USER>/lampa-toolkit@v1.0.13/hdrezka-cookie-field.js
 https://<USER>.github.io/lampa-toolkit/friendly-errors.js
 https://<USER>.github.io/lampa-toolkit/anti-stall.js
 https://<USER>.github.io/lampa-toolkit/hdrezka-cookie-field.js
+https://<USER>.github.io/lampa-toolkit/sourcehub.js
 ```
 
 Замените `<USER>` на ваш GitHub-логин, а `lampa-toolkit` — на имя репозитория, если оно другое.
