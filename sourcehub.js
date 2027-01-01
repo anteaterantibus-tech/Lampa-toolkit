@@ -1,5 +1,5 @@
 /*!
- * SourceHub 1080+ for Lampa
+ * Фильмоскоп for Lampa
  * Free sources with 1080p+ quality, own proxy layer, health check and diagnostics.
  * Version 1.0.0
  */
@@ -9,6 +9,7 @@
   var VERSION = '1.0.0';
   var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
   var REZKA_DEFAULT_MIRROR = 'https://rezka.fi';
+  var DEFAULT_PROXY = 'https://sourcehub-proxy.anteaterantibus.workers.dev';
   var REZKA_VOID_HOST = 'https://b1.loftfilm3.link/';
 
   // =========================================================================
@@ -240,11 +241,18 @@
     return out;
   }
 
+  function shouldUseDirect(url) {
+    try {
+      var host = new URL(url).hostname.toLowerCase();
+      return /(^|\.)(nextembed\.ws|kinogram\.best|anilibria\.app|interkh\.com|libria\.fun)$/.test(host);
+    } catch (e) { return false; }
+  }
+
   function httpRequest(ctx, url, options, cb) {
     options = options || {};
     var method = String(options.method || 'GET').toUpperCase();
     var timeout = options.timeout || 20000;
-    var proxy = normalizeProxy(ctx.settings.proxy);
+    var proxy = shouldUseDirect(url) ? '' : normalizeProxy(ctx.settings.proxy);
     if (!proxy) {
       rawTransport(method, url, options.headers || {}, options.body, timeout, !!options.withCredentials, function (err, res) {
         if (err) return cb(friendlyHttpError(err, 0));
@@ -335,7 +343,7 @@
     }
     function proxyRequired(ctx) {
       if (!normalizeProxy(ctx.settings.proxy)) {
-        return Err('proxy_required', 'Для HDrezka нужен прокси: откройте настройки «SourceHub 1080+» и укажите URL прокси (Cloudflare Worker или локальный сервер).');
+        return Err('proxy_required', 'Для HDrezka нужен прокси: откройте настройки «Фильмоскоп» и укажите URL прокси (Cloudflare Worker или локальный сервер).');
       }
       return null;
     }
@@ -382,7 +390,7 @@
     function login(ctx, host, cb) {
       var name = ctx.settings.rezkaName || '';
       var pass = ctx.settings.rezkaPassword || '';
-      if (!name || !pass) return cb(Err('rezka_creds', 'Укажите логин и пароль HDrezka в настройках «SourceHub 1080+» (или авторизуйтесь в Онлайн Мод → HDrezka).'));
+      if (!name || !pass) return cb(Err('rezka_creds', 'Укажите логин и пароль HDrezka в настройках «Фильмоскоп» (или авторизуйтесь в Онлайн Мод → HDrezka).'));
       var body = 'login_name=' + encodeURIComponent(name) + '&login_password=' + encodeURIComponent(pass) + '&login_not_save=0';
       rzRequest(ctx, host, host + '/ajax/login/', {
         method: 'POST',
@@ -911,7 +919,7 @@
 
     function proxyRequired(ctx) {
       if (!normalizeProxy(ctx.settings.proxy)) {
-        return Err('proxy_required', 'Для CDNVideoHub нужен прокси: его HLS-потоки не отдают CORS-заголовки. Укажите прокси в настройках «SourceHub 1080+».');
+        return Err('proxy_required', 'Для CDNVideoHub нужен прокси: его HLS-потоки не отдают CORS-заголовки. Укажите прокси в настройках «Фильмоскоп».');
       }
       return null;
     }
@@ -1597,8 +1605,9 @@
       collaps: boolVal(st.get('sourcehub_enable_collaps', true), true),
       anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
     };
+    var savedProxy = trim(str('sourcehub_proxy', ''));
     return {
-      proxy: trim(str('sourcehub_proxy', '')),
+      proxy: savedProxy || DEFAULT_PROXY,
       token: trim(str('sourcehub_proxy_token', '')),
       minQuality: parseIntSafe(str('sourcehub_min_quality', '1080'), 1080) || 1080,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -1696,7 +1705,11 @@
       '.sourcehub-badge-inline{display:inline-flex;align-items:center;justify-content:center;padding:0.15em 0.5em;border-radius:6px;background:linear-gradient(135deg,#e0a84c,#f6d365);color:#211a0a;font-weight:700;font-size:0.8em;margin-right:0.4em;}',
       '.sourcehub-empty{margin:0 0.8em;}',
       '.sourcehub-item__actions{display:flex;align-items:center;gap:0.7em;}',
-      '.full-start__button.view--sourcehub .sourcehub-btn-icon{width:1.55em;height:1.55em;flex:0 0 auto;}',
+      '.full-start__button.view--sourcehub .sourcehub-btn-icon,.full-start__button.sourcehub-shortcut .sourcehub-btn-icon{width:1.55em;height:1.55em;min-width:1.55em;flex:0 0 auto;}',
+      '.full-start__button.sourcehub-shortcut .sourcehub-btn-icon{filter:drop-shadow(0 .16em .35em rgba(47,155,255,0.35));}',
+      '.full-start__button.sourcehub-shortcut{background:rgba(0,0,0,0.3);}',
+      '.full-start__button.sourcehub-shortcut.focus{background:#fff;color:#111;}',
+      '.full-start__button.sourcehub-shortcut span{margin-left:.55em;}',
       '.full-start__button.view--sourcehub{position:relative;}',
       '.full-start__button.view--sourcehub:before{content:"";position:absolute;inset:-1px;border-radius:inherit;background:linear-gradient(135deg,rgba(124,92,255,0.35),rgba(47,155,255,0.22),rgba(43,227,165,0.28));opacity:0;transition:opacity .18s;pointer-events:none;}',
       '.full-start__button.view--sourcehub.focus:before{opacity:1;}'
@@ -1781,10 +1794,10 @@
   }
 
   // =========================================================================
-  // SourceHub Activity component
+  // Фильмоскоп Activity component
   // =========================================================================
 
-  function SourceHubComponent(object) {
+  function ФильмоскопComponent(object) {
     var _this = this;
     var scroll = new L.Scroll({ mask: true, over: true });
     var files = new L.Explorer(object);
@@ -1830,7 +1843,7 @@
       header.html(
         '<div class="sourcehub-head__row">' +
           '<div class="sourcehub-head__titleblock">' +
-            '<div class="sourcehub-brand"><span class="sourcehub-brand__dot"></span>SourceHub 1080+</div>' +
+            '<div class="sourcehub-brand"><span class="sourcehub-brand__dot"></span>Фильмоскоп</div>' +
             '<div class="sourcehub-head__title">' + escapeHtml(title) + '</div>' +
           '</div>' +
           '<div class="sourcehub-head__sub">' + sub + '</div>' +
@@ -2256,13 +2269,13 @@
     try {
       L.SettingsApi.addComponent({
         component: 'sourcehub',
-        name: 'SourceHub 1080+',
+        name: 'Фильмоскоп',
         icon: '<svg width="39" height="39" viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="shubG" x1="4" y1="4" x2="35" y2="35" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs><rect x="3" y="6" width="33" height="27" rx="8" fill="url(#shubG)" fill-opacity=".16" stroke="url(#shubG)" stroke-width="2.4"/><path d="M10 14.5h8M10 19.5h5M10 24.5h6" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/><circle cx="26" cy="19.5" r="8" fill="url(#shubG)"/><path d="M23.6 15.8l6 3.7-6 3.7v-7.4z" fill="white"/></svg>'
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
-        param: { name: 'sourcehub_proxy', placeholder: 'https://name.workers.dev или http://192.168.1.10:8787', type: 'input', values: '', 'default': '' },
-        field: { name: 'Прокси', description: 'Вставьте адрес из окна SourceHub-Proxy (например, http://192.168.0.29:8787) или URL вашего Worker. Нужен для HDrezka и CDNVideoHub.' }
+        param: { name: 'sourcehub_proxy', placeholder: 'https://sourcehub-proxy.anteaterantibus.workers.dev', type: 'input', values: '', 'default': DEFAULT_PROXY },
+        field: { name: 'Прокси', description: 'Уже указан рабочий прокси — менять не нужно. Нужен для HDrezka и CDNVideoHub.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
@@ -2317,80 +2330,109 @@
       });
       return true;
     } catch (e) {
-      try { console.log('SourceHub settings error', e); } catch (err) {}
+      try { console.log('Фильмоскоп settings error', e); } catch (err) {}
       return false;
     }
   }
 
   function openSourceHub(card) {
     try {
-      L.Component.add('sourcehub', SourceHubComponent);
+      L.Component.add('sourcehub', ФильмоскопComponent);
       L.Activity.push({
         url: '',
-        title: 'SourceHub 1080+',
+        title: 'Фильмоскоп',
         component: 'sourcehub',
         search: card && (card.title || card.name) || '',
         movie: card || {},
         page: 1
       });
     } catch (e) {
-      showErrorModal('Ошибка запуска', 'Не удалось открыть SourceHub 1080+: ' + errorText(e));
+      showErrorModal('Ошибка запуска', 'Не удалось открыть Фильмоскоп: ' + errorText(e));
     }
   }
 
-  function addButtonListener() {
-    var buttonHtml = '<div class="full-start__button selector view--sourcehub" data-subtitle="1080p+ · 4K · без подписки">' +
-      '<svg class="sourcehub-btn-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    function addButtonListener() {
+    var iconHtml = '<svg class="sourcehub-btn-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">' +
         '<defs><linearGradient id="shubBtnG" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#7C5CFF"/><stop offset=".55" stop-color="#2F9BFF"/><stop offset="1" stop-color="#2BE3A5"/></linearGradient></defs>' +
         '<rect x="3" y="7" width="42" height="34" rx="11" fill="url(#shubBtnG)" fill-opacity=".18" stroke="url(#shubBtnG)" stroke-width="2.6"/>' +
         '<path d="M11 17.5h11M11 24h7M11 30.5h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".8"/>' +
         '<circle cx="32" cy="24" r="10.5" fill="url(#shubBtnG)"/>' +
         '<path d="M28.6 18.4l9 5.6-9 5.6V18.4z" fill="#fff"/>' +
-      '</svg>' +
-      '<span>SourceHub 1080+</span>' +
-      '</div>';
+      '</svg>';
+    var providerHtml = '<div class="full-start__button selector view--sourcehub sourcehub-provider" data-subtitle="1080p+ · 4K · без подписки">' +
+      iconHtml + '<span>Фильмоскоп</span></div>';
+    var shortcutHtml = '<div class="full-start__button selector sourcehub-shortcut" data-subtitle="1080p+ · 4K · без подписки">' +
+      iconHtml + '<span>Фильмоскоп</span></div>';
+
+    function bindOpen(btn, movie) {
+      btn.on('hover:enter', function () { openSourceHub(movie); });
+    }
+
+    function installShortcut(root, movie) {
+      var bar = root.find('.full-start-new__buttons').first();
+      if (!bar.length || bar.find('.sourcehub-shortcut').length) return;
+      var sc = $(shortcutHtml);
+      bindOpen(sc, movie);
+      bar.prepend(sc);
+      setTimeout(function () {
+        try {
+          var ctrl = L.Controller;
+          if (!ctrl || !ctrl.enabled || !ctrl.collectionAppend) return;
+          var enabled = ctrl.enabled();
+          if (enabled && enabled.name === 'full_start') ctrl.collectionAppend(sc);
+        } catch (e) {}
+      }, 30);
+    }
+
     L.Listener.follow('full', function (e) {
       if (e.type !== 'complite') return;
       try {
         var root = e.object.activity.render();
         if (!root || !root.length) return;
-        if (root.find('.view--sourcehub').length) return;
-        var btn = $(buttonHtml);
-        btn.on('hover:enter', function () {
-          openSourceHub(e.data && e.data.movie ? e.data.movie : {});
-        });
-        var place = root.find('.view--online_mod, .view--online, .view--torrent').last();
-        if (place.length) place.after(btn);
-        else {
-          var buttons = root.find('.full-start__buttons');
-          if (buttons.length) buttons.append(btn);
-          else root.find('.full-start__buttons-line').append(btn);
+        var movie = e.data && e.data.movie ? e.data.movie : {};
+        if (!root.find('.sourcehub-provider').length) {
+          var btn = $(providerHtml);
+          bindOpen(btn, movie);
+          var container = root.find('.buttons--container').first();
+          if (container.length) {
+            var trailer = container.find('.view--trailer').first();
+            if (trailer.length) trailer.before(btn);
+            else container.append(btn);
+          } else {
+            var place = root.find('.view--online_mod, .view--online, .view--torrent').last();
+            if (place.length) place.after(btn);
+            else {
+              var buttons = root.find('.full-start__buttons');
+              if (buttons.length) buttons.append(btn);
+              else root.find('.full-start__buttons-line').append(btn);
+            }
+          }
         }
+        installShortcut(root, movie);
       } catch (err) {
-        try { console.log('SourceHub button error', err); } catch (e2) {}
+        try { console.log('Фильмоскоп button error', err); } catch (e2) {}
       }
     });
   }
-
   function startPlugin() {
-    try { console.log('SourceHub v' + VERSION + ' loaded'); } catch (e) {}
+    try { console.log('Фильмоскоп v' + VERSION + ' loaded'); } catch (e) {}
     injectStyles();
     addButtonListener();
     var manifest = {
       type: 'video',
       version: VERSION,
-      name: 'SourceHub 1080+',
+      name: 'Фильмоскоп',
       description: 'Онлайн-источники 1080p+ — HDrezka, CDNVideoHub, Collaps, AniLibria',
       component: 'sourcehub',
       onContextMenu: function () {
-        return { name: 'SourceHub 1080+', description: 'Смотреть онлайн в 1080p+' };
+        return { name: 'Фильмоскоп', description: 'Смотреть онлайн в 1080p+' };
       },
       onContextLauch: function (object) {
         openSourceHub(object || {});
       }
     };
     try { L.Manifest.plugins = manifest; } catch (e) {}
-    try { L.Component.add('sourcehub', SourceHubComponent); } catch (e) {}
+    try { L.Component.add('sourcehub', ФильмоскопComponent); } catch (e) {}
     var tries = 0;
     var timer = setInterval(function () {
       tries++;
