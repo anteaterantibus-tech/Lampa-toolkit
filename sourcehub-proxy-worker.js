@@ -366,6 +366,115 @@ function rewritePlaylist(text, baseUrl, origin, token) {
   return out.join('\n');
 }
 
+const SEGMENT_MAX_BYTES = 24 * 1024 * 1024;
+
+async function readBodyWithStall(res, idleMs, totalMs, maxBytes) {
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error('segment_too_big');
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  const started = Date.now();
+  try {
+    while (true) {
+      if (Date.now() - started > totalMs) throw new Error('segment_total_timeout');
+      let idleTimer = null;
+      const idle = new Promise(function (_, reject) {
+        idleTimer = setTimeout(function () { reject(new Error('segment_idle_timeout')); }, idleMs);
+      });
+      let step;
+      try {
+        step = await Promise.race([reader.read(), idle]);
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+      }
+      if (step.done) break;
+      const value = step.value;
+      if (value && value.length) {
+        chunks.push(value);
+        total += value.length;
+        if (total > maxBytes) throw new Error('segment_too_big');
+      }
+    }
+  } catch (e) {
+    try { await reader.cancel(); } catch (e2) {}
+    throw e;
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
+// Cloudflare Workers fetch() to some video CDNs (e.g. *.stream.voidboost.one) sometimes
+// stalls before headers or mid-body. Hedge with staggered parallel attempts, verify the
+// full body length and buffer it, so players never receive a dead/partial segment.
+function fetchSegmentHedged(target, headers) {
+  const MAX_ATTEMPTS = 5;
+  const STAGGER_MS = 800;
+  const HEADER_TIMEOUT_MS = 3500;
+  const IDLE_TIMEOUT_MS = 3500;
+  const TOTAL_TIMEOUT_MS = 20000;
+  return new Promise(function (resolve, reject) {
+    let done = false;
+    let launched = 0;
+    let failed = 0;
+    let lastErr = 'segment_failed';
+    let staggerTimer = null;
+    const controllers = [];
+    function cleanup() {
+      if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+      for (const c of controllers) { try { c.abort(); } catch (e) {} }
+    }
+    function succeed(value) {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(value);
+    }
+    function failAll() {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error(lastErr));
+    }
+    function scheduleNext(delay) {
+      if (done || launched >= MAX_ATTEMPTS || staggerTimer) return;
+      staggerTimer = setTimeout(function () { staggerTimer = null; launch(); }, delay);
+    }
+    function launch() {
+      if (done || launched >= MAX_ATTEMPTS) return;
+      launched++;
+      const ctrl = new AbortController();
+      controllers.push(ctrl);
+      const headerTimer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, HEADER_TIMEOUT_MS);
+      fetch(target, { method: 'GET', headers, redirect: 'follow', signal: ctrl.signal })
+        .then(async function (res) {
+          clearTimeout(headerTimer);
+          if (done) return;
+          const body = await readBodyWithStall(res, IDLE_TIMEOUT_MS, TOTAL_TIMEOUT_MS, SEGMENT_MAX_BYTES);
+          const cl = parseInt(res.headers.get('content-length') || '', 10);
+          if (!isNaN(cl) && cl >= 0 && body.length !== cl) throw new Error('segment_short_body');
+          if (done) return;
+          succeed({ status: res.status, headers: res.headers, body: body, url: res.url || target });
+        })
+        .catch(function (e) {
+          clearTimeout(headerTimer);
+          failed++;
+          lastErr = String((e && e.message) || e || 'fetch_failed');
+          if (done) return;
+          if (failed >= MAX_ATTEMPTS) failAll();
+          else scheduleNext(120);
+        });
+      scheduleNext(STAGGER_MS);
+    }
+    launch();
+  });
+}
+
 async function fetchTextWithTimeout(target, options, ms) {
   const ctrl = new AbortController();
   const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 8000);
@@ -410,39 +519,35 @@ async function handleHls(request, url, env) {
     });
   }
 
-  let res;
+  let out;
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000);
-    try {
-      res = await fetch(target, { method: 'GET', headers, redirect: 'follow', signal: ctrl.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    out = await fetchSegmentHedged(target, headers);
   } catch (e) {
     return json({ ok: false, error: String(e && e.message || e || 'fetch_failed') }, 502);
   }
-  const contentType = res.headers.get('content-type') || '';
+  const resHeaders = out.headers;
+  const contentType = resHeaders.get('content-type') || '';
   const isPlaylist = /mpegurl|m3u8/i.test(contentType);
   if (isPlaylist) {
-    const text = await res.text();
-    const finalUrl = res.url || target;
+    const text = new TextDecoder('utf-8').decode(out.body);
+    const finalUrl = out.url || target;
     const origin = new URL(request.url).origin;
     const token = url.searchParams.get('token') || '';
     const rewritten = rewritePlaylist(text, finalUrl, origin, token);
     return new Response(rewritten, {
-      status: res.status,
+      status: out.status,
       headers: Object.assign({ 'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8' }, common)
     });
   }
 
   const headersOut = Object.assign({ 'Content-Type': contentType || 'application/octet-stream' }, common);
-  const cr = res.headers.get('content-range');
-  const ar = res.headers.get('accept-ranges');
+  headersOut['Content-Length'] = String(out.body.length);
+  const cr = resHeaders.get('content-range');
+  const ar = resHeaders.get('accept-ranges');
   if (cr) headersOut['Content-Range'] = cr;
   if (ar) headersOut['Accept-Ranges'] = ar;
-  // Stream the segment body straight through instead of buffering it in the Worker.
-  return new Response(res.body, { status: res.status, headers: headersOut });
+  else if (out.status === 206 || range) headersOut['Accept-Ranges'] = 'bytes';
+  return new Response(out.body, { status: out.status, headers: headersOut });
 }
 
 // ---------------------------------------------------------------------------
@@ -666,7 +771,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 7 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 8 });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
