@@ -167,7 +167,9 @@
     function finish(err, res) {
       if (done) return;
       done = true;
-      cb(err, res);
+      try { cb(err, res); } catch (e) {
+        try { console.error('SourceHub request callback error:', e); } catch (ignored) {}
+      }
     }
     if (typeof XMLHttpRequest !== 'undefined') {
       var xhr = new XMLHttpRequest();
