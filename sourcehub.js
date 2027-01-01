@@ -1965,6 +1965,146 @@
   }
 
   // =========================================================================
+  // Best available quality lookup for Lampa cards (poster badges)
+  // =========================================================================
+
+  function qualityBadgeLabel(q) {
+    q = parseInt(q, 10) || 0;
+    if (q >= 2160) return '4K';
+    if (q >= 1440) return '2K';
+    if (q >= 1080) return 'FHD';
+    if (q >= 720) return 'HD';
+    if (q > 0) return 'SD';
+    return '';
+  }
+
+  function makeLookupContext(settings, storage, minQuality) {
+    var st = extend({}, settings);
+    st.minQuality = minQuality;
+    return makeContext({
+      settings: st,
+      get: function (key, def) {
+        try {
+          var v = storage.get(key, def);
+          return v === undefined || v === null ? def : v;
+        } catch (e) { return def; }
+      },
+      set: function (key, val) { try { storage.set(key, val); } catch (e) {} }
+    });
+  }
+
+  function lookupCardQuality(card, settings, storage, tmdb, cb) {
+    var finished = false;
+    function done(q) {
+      if (finished) return;
+      finished = true;
+      cb(parseInt(q, 10) || 0);
+    }
+    try {
+      var info = movieInfo(card || {});
+      var movie = extend({}, card || {});
+      movie.title = info.title;
+      movie.original_title = info.original_title;
+      movie.year = info.year;
+      movie.imdb_id = info.imdb_id;
+      movie.kinopoisk_id = info.kinopoisk_id;
+      movie.id = info.id;
+      var guard = setTimeout(function () { done(0); }, 14000);
+      function finish(q) { clearTimeout(guard); done(q); }
+
+      function afterIds() {
+        var en = settings.enabled || {};
+        var tasks = [];
+        var hasIds = !!(info.imdb_id || info.kinopoisk_id);
+        if (en.cdnvideohub && hasIds) {
+          tasks.push({ run: function (ctx, cb2) { CDNVideoHub.search(ctx, movie, cb2); } });
+        }
+        if (en.collaps && hasIds) {
+          tasks.push({ run: function (ctx, cb2) { Collaps.search(ctx, movie, cb2); } });
+        }
+        if (en.anilibria && isAnimeContent(card)) {
+          tasks.push({ run: function (ctx, cb2) { AniLibria.search(ctx, movie, cb2); } });
+        }
+        var best = 0;
+        var pending = tasks.length;
+        var ctxFast = makeLookupContext(settings, storage, 360);
+        var fastDone = false;
+        function afterFast() {
+          if (fastDone) return;
+          fastDone = true;
+          if (best >= 1080 || !en.rezka) return finish(best);
+          if (!info.title && !info.original_title) return finish(best);
+          var ctxRez = makeLookupContext(settings, storage, 720);
+          var rezDone = false;
+          var rezTimer = setTimeout(function () {
+            if (!rezDone) { rezDone = true; finish(best); }
+          }, 9000);
+          try {
+            Rezka.search(ctxRez, movie, function (err, res) {
+              if (rezDone) return;
+              rezDone = true;
+              clearTimeout(rezTimer);
+              if (!err && res && res.qualityMax > best) best = res.qualityMax;
+              finish(best);
+            });
+          } catch (e) {
+            if (!rezDone) { rezDone = true; clearTimeout(rezTimer); finish(best); }
+          }
+        }
+        if (!pending) return afterFast();
+        tasks.forEach(function (task) {
+          var taskDone = false;
+          var timer = setTimeout(function () {
+            if (taskDone) return;
+            taskDone = true;
+            pending--;
+            if (pending <= 0) afterFast();
+          }, 9000);
+          function cb2(err, res) {
+            if (taskDone) return;
+            taskDone = true;
+            clearTimeout(timer);
+            if (!err && res && res.qualityMax > best) best = res.qualityMax;
+            pending--;
+            if (pending <= 0) afterFast();
+          }
+          try { task.run(ctxFast, cb2); } catch (e) { cb2(e); }
+        });
+      }
+
+      if (info.imdb_id || info.kinopoisk_id || !info.id || !tmdb ||
+          typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') {
+        return afterIds();
+      }
+      var src = String(card && card.source || 'tmdb');
+      if (src && src !== 'tmdb' && src !== 'cub') return afterIds();
+      var isTv = card && (card.media_type === 'tv' || card.first_air_date || card.original_name ||
+        card.number_of_seasons || card.seasons || card.name);
+      var type = isTv ? 'tv' : 'movie';
+      var url;
+      try {
+        url = tmdb.api(type + '/' + info.id + '/external_ids?api_key=' + tmdb.key() + '&language=ru');
+      } catch (e) { return afterIds(); }
+      var idDone = false;
+      var idTimer = setTimeout(function () {
+        if (!idDone) { idDone = true; afterIds(); }
+      }, 4500);
+      var ctxDirect = makeLookupContext(settings, storage, 360);
+      ctxDirect.request(url, { timeout: 4000, direct: true }, function (err, res) {
+        if (idDone) return;
+        idDone = true;
+        clearTimeout(idTimer);
+        if (!err && res && res.status === 200) {
+          var j = parseJson(res.text, null);
+          if (j && j.imdb_id) { info.imdb_id = j.imdb_id; movie.imdb_id = j.imdb_id; }
+          if (j && j.kinopoisk_id) { info.kinopoisk_id = j.kinopoisk_id; movie.kinopoisk_id = j.kinopoisk_id; }
+        }
+        afterIds();
+      });
+    } catch (e) { done(0); }
+  }
+
+  // =========================================================================
   // Node test exports (not reached in Lampa browser/NW.js where window exists)
   // =========================================================================
 
@@ -1979,10 +2119,14 @@
       buildQualityMap: buildQualityMap,
       parseQuality: parseQuality,
       qualityName: qualityName,
+      qualityBadgeLabel: qualityBadgeLabel,
       parseJson: parseJson,
       normalizeProxy: normalizeProxy,
       hlsUrlFor: hlsUrlFor,
       decodeUrl: Rezka._decodeUrl || null
+    },
+    cardBadges: {
+      lookup: lookupCardQuality
     }
   };
 
@@ -2159,7 +2303,10 @@
       '.full-start__button.sourcehub-shortcut span{margin-left:.55em;}',
       '.full-start__button.view--sourcehub{position:relative;}',
       '.full-start__button.view--sourcehub:before{content:"";position:absolute;inset:-1px;border-radius:inherit;background:linear-gradient(135deg,rgba(124,92,255,0.35),rgba(47,155,255,0.22),rgba(43,227,165,0.28));opacity:0;transition:opacity .18s;pointer-events:none;}',
-      '.full-start__button.view--sourcehub.focus:before{opacity:1;}'
+      '.full-start__button.view--sourcehub.focus:before{opacity:1;}',
+      '.sourcehub-card-quality{position:absolute!important;left:-0.8em!important;bottom:1em!important;z-index:6;padding:0.4em 0.45em!important;background:#ffe216!important;color:#000!important;font-size:0.8em!important;line-height:1.05;border-radius:0.3em!important;font-weight:700;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,0.25);}',
+      '.card--small .sourcehub-card-quality{bottom:0.7em!important;font-size:0.72em!important;}',
+      '.card--wide .sourcehub-card-quality{bottom:0.8em!important;}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = 'sourcehub-styles';
@@ -3127,6 +3274,11 @@
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
+        param: { name: 'sourcehub_card_badges', type: 'trigger', 'default': true },
+        field: { name: 'Качество на постерах', description: 'Показывать на карточках бейдж лучшего доступного качества: 4K, 2K, FHD, HD, SD.' }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
         param: { name: 'sourcehub_rezka_mirror', placeholder: 'https://rezka.fi', type: 'input', values: '', 'default': REZKA_DEFAULT_MIRROR },
         field: { name: 'Зеркало HDrezka', description: 'Рабочие варианты: https://rezka.fi, https://kvk.zone. Зеркала с Anubis/MIRROR не подходят.' }
       });
@@ -3252,10 +3404,332 @@
       }
     });
   }
+  // =========================================================================
+  // Poster quality badges (Lampa cards)
+  // =========================================================================
+
+  var CARD_QUALITY_CACHE_KEY = 'sourcehub_card_quality_cache_v1';
+  var CARD_QUALITY_TTL = 24 * 60 * 60 * 1000;
+  var CARD_QUALITY_NEGATIVE_TTL = 2 * 60 * 60 * 1000;
+
+  var cardQualityBadges = (function () {
+    var observer = null;
+    var queue = [];
+    var inflight = {};
+    var active = 0;
+    var MAX_ACTIVE = 2;
+    var generation = 0;
+    var diskCache = null;
+
+    function isEnabled() {
+      try { return boolVal(L.Storage.get('sourcehub_card_badges', true), true); } catch (e) { return true; }
+    }
+    function storageGet(key, def) {
+      try {
+        var v = L.Storage.get(key, def);
+        return v === undefined || v === null ? def : v;
+      } catch (e) { return def; }
+    }
+    function storageSet(key, val) { try { L.Storage.set(key, val); } catch (e) {} }
+    var storageApi = { get: storageGet, set: storageSet };
+
+    function cardSettings() {
+      var base = getBrowserSettings();
+      try {
+        var st = L.Storage;
+        base.enabled = {
+          rezka: boolVal(st.get('sourcehub_enable_rezka', true), true),
+          cdnvideohub: boolVal(st.get('sourcehub_enable_cdnvideohub', true), true),
+          collaps: boolVal(st.get('sourcehub_enable_collaps', true), true),
+          anilibria: boolVal(st.get('sourcehub_enable_anilibria', true), true)
+        };
+      } catch (e) {}
+      return base;
+    }
+
+    function cardYear(card) {
+      return parseInt(String(card && (card.release_date || card.first_air_date || card.year) || '').slice(0, 4), 10) || 0;
+    }
+    function cardKey(card) {
+      if (!card) return '';
+      var id = card.id ? String(card.id) : '';
+      var title = String(card.original_name || card.original_title || card.name || card.title || '').toLowerCase().replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').slice(0, 40);
+      if (!id && !title) return '';
+      return (id ? ('id:' + id) : 't:') + '|' + title + '|' + (cardYear(card) || 0) + '|' + (card.original_name || card.first_air_date ? 'tv' : 'mv');
+    }
+
+    function loadCache() {
+      try {
+        var raw = L.Storage.get(CARD_QUALITY_CACHE_KEY, null);
+        var obj = raw;
+        if (typeof raw === 'string') obj = parseJson(raw, null);
+        if (!obj || typeof obj !== 'object') return {};
+        return obj;
+      } catch (e) { return {}; }
+    }
+    function saveCache(cache) {
+      try {
+        var keys = Object.keys(cache);
+        if (keys.length > 400) {
+          keys.sort(function (a, b) { return ((cache[a] && cache[a].ts) || 0) - ((cache[b] && cache[b].ts) || 0); });
+          keys.slice(0, keys.length - 400).forEach(function (k) { delete cache[k]; });
+        }
+        L.Storage.set(CARD_QUALITY_CACHE_KEY, cache);
+      } catch (e) {}
+    }
+    function cacheGet(key) {
+      if (!diskCache) diskCache = loadCache();
+      var rec = diskCache[key];
+      if (!rec || typeof rec.ts !== 'number') return null;
+      var ttl = rec.q > 0 ? CARD_QUALITY_TTL : CARD_QUALITY_NEGATIVE_TTL;
+      if (Date.now() - rec.ts > ttl) return null;
+      return typeof rec.q === 'number' ? rec.q : 0;
+    }
+    function cacheSet(key, q) {
+      if (!diskCache) diskCache = loadCache();
+      diskCache[key] = { q: parseInt(q, 10) || 0, ts: Date.now() };
+      saveCache(diskCache);
+    }
+
+    function cardDataOf(el) {
+      if (!el) return null;
+      var d = el.card_data;
+      if (!d && el[0]) d = el[0].card_data;
+      if (!d && el.data && typeof el.data === 'object') d = el.data;
+      if (!d || typeof d !== 'object') return null;
+      if (!(d.id || d.title || d.name || d.original_title || d.original_name)) return null;
+      return d;
+    }
+
+    function isInViewport(el) {
+      try {
+        var r = el.getBoundingClientRect();
+        if (!r || r.width <= 0 || r.height <= 0) return false;
+        var w = window.innerWidth || document.documentElement.clientWidth || 0;
+        var h = window.innerHeight || document.documentElement.clientHeight || 0;
+        return r.bottom >= -40 && r.top <= h + 40 && r.right >= -40 && r.left <= w + 40;
+      } catch (e) { return false; }
+    }
+
+    function restoreNativeBadge(badge) {
+      var orig = badge.getAttribute('data-sourcehub-orig');
+      var inner = badge.querySelector('div');
+      if (inner && orig !== null) inner.textContent = orig;
+      badge.classList.remove('sourcehub-card-quality');
+      badge.removeAttribute('data-sourcehub-orig');
+      badge.removeAttribute('data-sourcehub-quality');
+    }
+
+    function applyBadge(el, q) {
+      if (!el || !el.querySelector) return;
+      var view = el.querySelector('.card__view');
+      if (!view) return;
+      var label = qualityBadgeLabel(q);
+      var badge = view.querySelector('.sourcehub-card-quality');
+      if (!label) {
+        if (badge) {
+          if (badge.getAttribute('data-sourcehub-created') === '1') {
+            if (badge.parentNode) badge.parentNode.removeChild(badge);
+          } else restoreNativeBadge(badge);
+        }
+        return;
+      }
+      if (!badge) {
+        badge = view.querySelector('.card__quality');
+        if (badge) {
+          if (badge.getAttribute('data-sourcehub-orig') === null) {
+            var oldInner = badge.querySelector('div');
+            badge.setAttribute('data-sourcehub-orig', oldInner ? oldInner.textContent : badge.textContent);
+          }
+          badge.classList.add('sourcehub-card-quality');
+        } else {
+          badge = document.createElement('div');
+          badge.className = 'card__quality sourcehub-card-quality';
+          badge.setAttribute('data-sourcehub-created', '1');
+          badge.appendChild(document.createElement('div'));
+          view.appendChild(badge);
+        }
+      }
+      var inner = badge.querySelector('div') || badge;
+      inner.textContent = label;
+      badge.setAttribute('data-sourcehub-quality', String(q));
+    }
+
+    function removeAllBadges() {
+      try {
+        var badges = document.querySelectorAll('.sourcehub-card-quality');
+        for (var i = 0; i < badges.length; i++) {
+          var b = badges[i];
+          if (b.getAttribute('data-sourcehub-created') === '1') {
+            if (b.parentNode) b.parentNode.removeChild(b);
+          } else restoreNativeBadge(b);
+        }
+        var cards = document.querySelectorAll('.card');
+        for (var j = 0; j < cards.length; j++) {
+          cards[j].__sourcehubCardState = '';
+          delete cards[j].__sourcehubCardKey;
+        }
+      } catch (e) {}
+    }
+
+    function processCard(el) {
+      if (!isEnabled() || !el || !el.parentNode) return;
+      var card = cardDataOf(el);
+      if (!card) return;
+      var key = cardKey(card);
+      if (!key) return;
+      if (el.__sourcehubCardKey !== key) {
+        el.__sourcehubCardKey = key;
+        el.__sourcehubCardState = '';
+      }
+      if (el.__sourcehubCardState === 'done' || el.__sourcehubCardState === 'queued' || el.__sourcehubCardState === 'loading') return;
+      var cached = cacheGet(key);
+      if (cached !== null) {
+        applyBadge(el, cached);
+        el.__sourcehubCardState = 'done';
+        return;
+      }
+      if (inflight[key]) {
+        inflight[key].push(el);
+        el.__sourcehubCardState = 'loading';
+        return;
+      }
+      el.__sourcehubCardState = 'queued';
+      queue.push({ el: el, card: card, key: key });
+      pump();
+    }
+
+    function pump() {
+      if (!isEnabled()) return;
+      while (active < MAX_ACTIVE && queue.length) {
+        var job = queue.shift();
+        if (!job || !job.el || !job.el.parentNode) continue;
+        if (job.el.__sourcehubCardKey !== job.key) continue;
+        if (inflight[job.key]) {
+          inflight[job.key].push(job.el);
+          continue;
+        }
+        inflight[job.key] = [job.el];
+        job.el.__sourcehubCardState = 'loading';
+        active++;
+        (function (job, gen) {
+          var called = false;
+          function finish(q) {
+            if (called) return;
+            called = true;
+            active--;
+            if (gen !== generation) { pump(); return; }
+            cacheSet(job.key, q);
+            var waiters = inflight[job.key] || [];
+            delete inflight[job.key];
+            for (var i = 0; i < waiters.length; i++) {
+              var el = waiters[i];
+              if (el && el.parentNode && el.__sourcehubCardKey === job.key) {
+                applyBadge(el, q);
+                el.__sourcehubCardState = 'done';
+              }
+            }
+            pump();
+          }
+          try {
+            lookupCardQuality(job.card, cardSettings(), storageApi, L.TMDB, finish);
+          } catch (e) { finish(0); }
+        })(job, generation);
+      }
+    }
+
+    function bindCard(el) {
+      if (!el || !el.classList || !el.classList.contains('card')) return;
+      if (el.__sourcehubBadgeBound) return;
+      el.__sourcehubBadgeBound = true;
+      var onVisible = function () {
+        if (isEnabled()) processCard(el);
+      };
+      try { el.addEventListener('visible', onVisible); } catch (e) {}
+      try { el.addEventListener('visible:change', function () { if (isEnabled() && isInViewport(el)) processCard(el); }); } catch (e) {}
+      setTimeout(function () {
+        if (isEnabled() && el.parentNode && isInViewport(el)) processCard(el);
+      }, 250);
+    }
+
+    function scanNode(node) {
+      if (!node || node.nodeType !== 1) return;
+      if (node.classList && node.classList.contains('card')) bindCard(node);
+      if (node.querySelectorAll) {
+        var cards = node.querySelectorAll('.card');
+        for (var i = 0; i < cards.length; i++) bindCard(cards[i]);
+      }
+    }
+
+    function startObserver() {
+      if (observer || typeof MutationObserver === 'undefined' || !document.body) return;
+      observer = new MutationObserver(function (mutations) {
+        if (!isEnabled()) return;
+        for (var i = 0; i < mutations.length; i++) {
+          var m = mutations[i];
+          if (m.type !== 'childList' || !m.addedNodes) continue;
+          for (var j = 0; j < m.addedNodes.length; j++) scanNode(m.addedNodes[j]);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    function stopObserver() {
+      if (observer) { try { observer.disconnect(); } catch (e) {} observer = null; }
+    }
+
+    function refreshVisible() {
+      if (!isEnabled()) return;
+      scanNode(document.body);
+      try {
+        var cards = document.querySelectorAll('.card');
+        for (var i = 0; i < cards.length; i++) {
+          if (isInViewport(cards[i])) processCard(cards[i]);
+        }
+      } catch (e) {}
+    }
+
+    function init() {
+      try {
+        L.Storage.listener.follow('change', function (e) {
+          if (!e) return;
+          if (e.name === 'sourcehub_card_badges') {
+            if (isEnabled()) {
+              diskCache = null;
+              startObserver();
+              refreshVisible();
+            } else {
+              generation++;
+              queue = [];
+              inflight = {};
+              stopObserver();
+              removeAllBadges();
+            }
+          } else if (e.name === 'sourcehub_proxy' ||
+            e.name === 'sourcehub_enable_rezka' || e.name === 'sourcehub_enable_cdnvideohub' ||
+            e.name === 'sourcehub_enable_collaps' || e.name === 'sourcehub_enable_anilibria') {
+            diskCache = null;
+            if (isEnabled()) {
+              removeAllBadges();
+              refreshVisible();
+            }
+          }
+        });
+      } catch (e) {}
+      if (!isEnabled()) return;
+      startObserver();
+      refreshVisible();
+      setTimeout(function () { if (isEnabled()) refreshVisible(); }, 1200);
+    }
+
+    return { init: init };
+  })();
+
   function startPlugin() {
     try { console.log('Фильмоскоп v' + VERSION + ' loaded'); } catch (e) {}
     injectStyles();
     addButtonListener();
+    try { cardQualityBadges.init(); } catch (e) {}
     var manifest = {
       type: 'video',
       version: VERSION,
