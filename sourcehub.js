@@ -449,7 +449,7 @@
   // Fallback for older proxies: fetch playlist, take first segment, parse SPS.
   function probeHlsResolutionDirect(ctx, hlsUrl, cb, depth) {
     depth = depth || 0;
-    ctx.request(hlsUrl, { timeout: 15000 }, function (err, res) {
+    ctx.request(hlsUrl, { timeout: 6000 }, function (err, res) {
       if (err || !res || res.status < 200 || res.status >= 300) return cb(null);
       var text = String(res.text || '');
       var lines = text.split(/\r?\n/);
@@ -475,7 +475,7 @@
       if (!segLine) return cb(null);
       var segUrl;
       try { segUrl = new URL(segLine, hlsUrl).href; } catch (e) { return cb(null); }
-      rawBinaryTransport(segUrl, { Range: 'bytes=0-32767' }, 15000, function (e2, r2) {
+      rawBinaryTransport(segUrl, { Range: 'bytes=0-32767' }, 6000, function (e2, r2) {
         if (e2 || !r2 || (r2.status !== 200 && r2.status !== 206) || !r2.data || !r2.data.length) return cb(null);
         var dim = parseTsVideoResolution(r2.data);
         if (!dim) return cb(null);
@@ -969,12 +969,31 @@
       }
       var probed = [];
       var pendingProbe = probeItems.length;
+      var probeDone = false;
+      // Don't make the viewer wait for slow quality probes: start playback
+      // with the quality labels once the deadline passes.
+      var probeTimer = setTimeout(function () {
+        if (probeDone) return;
+        probeDone = true;
+        var seenF = {};
+        for (var pi = 0; pi < probed.length; pi++) seenF[probed[pi].file] = true;
+        for (var qi = 0; qi < probeItems.length; qi++) {
+          if (seenF[probeItems[qi].file]) continue;
+          probed.push({ file: probeItems[qi].file, quality: probeItems[qi].quality, label: qualityName(probeItems[qi].quality), sourceQuality: probeItems[qi].quality });
+        }
+        finish();
+      }, 2500);
       probeItems.forEach(function (it) {
         probeHlsResolution(ctx, it.file, function (pr) {
+          if (probeDone) return;
           var realQ = pr && pr.quality ? pr.quality : it.quality;
           probed.push({ file: it.file, quality: realQ, label: qualityName(realQ), sourceQuality: it.quality });
           pendingProbe--;
-          if (pendingProbe <= 0) finish();
+          if (pendingProbe <= 0) {
+            probeDone = true;
+            clearTimeout(probeTimer);
+            finish();
+          }
         });
       });
       function finish() {
@@ -1236,12 +1255,12 @@
           }
           // Probe first voice / first episode to verify source has 1080p+ video
           function finish(probeStream) {
-            var maxQ = probeStream.qualityMax || minQuality;
+            var maxQ = probeStream.qualityMax || minQuality || 0;
             var result = {
               source: { id: ID, name: NAME, color: COLOR },
               kind: ex.isSeries ? 'series' : 'movie',
               qualityMax: maxQ,
-              qualityMaxLabel: qualityName(maxQ),
+              qualityMaxLabel: maxQ ? qualityName(maxQ) : '',
               root: [],
               meta: ex.isSeries ? 'Сериал' : 'Фильм'
             };
@@ -1356,8 +1375,13 @@
               });
             }, true);
           }
-          if (!ex.isSeries) tryProbeMovie(0);
-          else tryProbeSeries(0);
+          if (ctx.settings && ctx.settings.badgeOnly) {
+            if (!ex.isSeries) tryProbeMovie(0);
+            else tryProbeSeries(0);
+          } else {
+            // Return the source immediately; voices/episodes probe quality on demand.
+            finish({});
+          }
         }
         var pageKey = host + '|' + found.link;
         var cachedPage = filmPageCache[pageKey];
