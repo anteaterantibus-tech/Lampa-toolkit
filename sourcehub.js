@@ -3085,20 +3085,27 @@
       if (!rec) return null;
       var target = rec;
       var pct = Math.round(recordProgress(rec));
+      var autoNext = false;
       if (rec.isEpisode && pct >= 95) {
-        var nextEp = (parseInt(rec.episode, 10) || 1) + 1;
-        target = extend({}, rec, { episode: nextEp, nodeTitle: 'Серия ' + nextEp });
+        var curEp = parseInt(rec.episode, 10) || 1;
+        var nextEp = curEp + 1;
+        target = extend({}, rec, { episode: nextEp, nodeTitle: '', _autoNext: true, _afterEpisode: curEp });
         pct = Math.round(recordProgress(target));
         if (pct >= 95) return null;
+        autoNext = true;
       } else if (!rec.isEpisode && pct >= 95) {
         return null;
       }
       rec = target;
       var parts = [];
       if (rec.isEpisode) {
-        var t = trim(rec.nodeTitle || '');
-        if (!t && rec.episode !== undefined) t = 'Серия ' + rec.episode;
-        parts.push(t || 'Серия');
+        if (autoNext) {
+          parts.push('Следующая серия');
+        } else {
+          var t = trim(rec.nodeTitle || '');
+          if (!t && rec.episode !== undefined) t = 'Серия ' + rec.episode;
+          parts.push(t || 'Серия');
+        }
       } else {
         parts.push('Фильм');
       }
@@ -3118,7 +3125,114 @@
       var it = $(html);
       it.on('hover:enter', function () { startContinueWatch(rec, it); });
       it.on('hover:focus', function (e) { lastFocused = e.target; try { scroll.update($(e.target), true); } catch (err) {} });
+      if (autoNext) {
+        // Verify that the next episode exists in the source (it may not be out yet);
+        // if there is nothing to continue, hide the block instead of offering a dead link.
+        (function (itemEl, recRef) {
+          setTimeout(function () {
+            if (destroyed) return;
+            try {
+              resolveNextEpisodeNode(recRef, null, function (err, node) {
+                if (destroyed || err || node) return;
+                try {
+                  if (lastFocused && itemEl[0] && lastFocused === itemEl[0]) {
+                    var fallback = itemEl.next('.selector');
+                    if (!fallback.length) fallback = itemEl.prev('.selector');
+                    if (fallback.length) { try { Navigator.focus(fallback[0]); } catch (e) {} }
+                  }
+                  itemEl.remove();
+                } catch (e) {}
+              });
+            } catch (e) {}
+          }, 1600);
+        })(it, rec);
+      }
       return it;
+    }
+    function continueAdapter(provider) {
+      return provider === 'HDrezka' ? Rezka :
+        provider === 'CDNVideoHub' ? CDNVideoHub :
+        provider === 'Collaps' ? Collaps :
+        provider === 'AniLibria' ? AniLibria : null;
+    }
+    function collectEpisodeNodes(roots, rec, cb) {
+      var out = [];
+      var visited = [];
+      function visit(list, depth, done) {
+        var i = 0;
+        function next() {
+          if (i >= list.length) return done();
+          var n = list[i++];
+          if (!n) return next();
+          if (n.type === 'play') {
+            if (n.isEpisode) out.push(n);
+            return next();
+          }
+          if (n.type === 'folder' && typeof n.load === 'function' && depth < 3) {
+            if (visited.indexOf(n) !== -1) return next();
+            visited.push(n);
+            var sn = parseInt(rec.season, 10) || 1;
+            if (rec.season !== undefined && rec.season !== null && n.seasonNumber !== undefined && n.seasonNumber !== null) {
+              if ((parseInt(n.seasonNumber, 10) || 1) !== sn) return next();
+            }
+            try {
+              n.load(function (e, children) {
+                if (e || !children || !children.length) return next();
+                visit(children, depth + 1, next);
+              });
+            } catch (e) { next(); }
+            return;
+          }
+          next();
+        }
+        next();
+      }
+      visit(roots || [], 0, function () { cb(null, out); });
+    }
+    function resolveNextEpisodeNode(rec, preloaded, cb) {
+      var provider = chooseContinueProvider(rec.provider);
+      var adapter = continueAdapter(provider);
+      if (!adapter) return cb(new Error('Неизвестный источник: ' + rec.provider));
+      var rec2 = extend({}, rec, { provider: provider });
+      var season = parseInt(rec2.season, 10) || 1;
+      var after = parseInt(rec2._afterEpisode, 10) || 0;
+      function pick(eps) {
+        var cands = (eps || []).filter(function (n) {
+          return (parseInt(n.season, 10) || 1) === season && (parseInt(n.episode, 10) || 0) > after;
+        });
+        cands.sort(function (a, b) { return (parseInt(a.episode, 10) || 0) - (parseInt(b.episode, 10) || 0); });
+        var best = null;
+        for (var i = 0; i < cands.length; i++) {
+          if (voiceMatchScore(cands[i], rec2) > 0) { best = cands[i]; break; }
+        }
+        return best || cands[0] || null;
+      }
+      function process(res) {
+        if (!res || !res.root || !res.root.length) return cb(new Error('Источник не нашёл этот фильм.'));
+        var roots = res.root.slice();
+        var same = [], other = [];
+        roots.forEach(function (n) {
+          if ((rec2.voiceName || rec2.voiceId) && n && (n.voiceName || n.voiceId) && voiceMatchScore(n, rec2) > 0) same.push(n);
+          else other.push(n);
+        });
+        var firstGroup = same.length ? same : other.slice(0, 2);
+        collectEpisodeNodes(firstGroup, rec2, function (e1, eps1) {
+          cb(null, pick(eps1));
+        });
+      }
+      if (preloaded && preloaded.root && preloaded.root.length) return process(preloaded);
+      var needIds = provider === 'CDNVideoHub' || provider === 'Collaps';
+      function run() {
+        try {
+          adapter.search(ctx, movie, function (err, res) {
+            if (err) return cb(err);
+            process(res);
+          });
+        } catch (e) { cb(e); }
+      }
+      if (needIds && !movie.imdb_id && !movie.kinopoisk_id) {
+        try { enrichMovieId(run); } catch (e) { cb(e); }
+      } else run();
     }
     function resumeNodeMatches(node, rec) {
       if (!node || node.type !== 'play') return false;
@@ -3193,7 +3307,10 @@
       }
       function fail(msg) {
         finish();
-        try { showErrorModal('Не удалось продолжить просмотр', msg || 'Источник не ответил.'); } catch (e) {}
+        try {
+          var title = (rec && rec._autoNext && msg && /Следующих серий пока нет/.test(msg)) ? 'Новых серий пока нет' : 'Не удалось продолжить просмотр';
+          showErrorModal(title, msg || 'Источник не ответил.');
+        } catch (e) {}
       }
       function findAndPlay() {
         var adapter = rec.provider === 'HDrezka' ? Rezka :
@@ -3201,29 +3318,40 @@
           rec.provider === 'Collaps' ? Collaps :
           rec.provider === 'AniLibria' ? AniLibria : null;
         if (!adapter) return fail('Неизвестный источник: ' + rec.provider);
-        timer = setTimeout(function () { if (!settled) fail('Источник не ответил вовремя.'); }, 20000);
+        timer = setTimeout(function () { if (!settled) fail('Источник не ответил вовремя.'); }, 25000);
         var existing = null;
         if (results && results.length) {
           for (var i = 0; i < results.length; i++) {
             if (results[i] && results[i].source && results[i].source.name === rec.provider) { existing = results[i]; break; }
           }
         }
+        function playNode(node) {
+          if (settled) return;
+          if (!node) return fail(rec._autoNext ? 'Следующих серий пока нет — все доступные уже просмотрены.' : 'Не нашёл сохранённую озвучку или серию в источнике.');
+          try {
+            node.play(function (e, stream) {
+              if (settled) return;
+              if (e || !stream || !stream.url) return fail(e ? errorText(e) : 'Источник не вернул ссылку.');
+              finish();
+              node._cachedStream = stream;
+              playStream(stream, node, item || null);
+            });
+          } catch (e) { fail(errorText(e)); }
+        }
         function proceed(err, res) {
           if (settled) return;
           if (err || !res || !res.root || !res.root.length) return fail(err ? errorText(err) : 'Источник не нашёл этот фильм.');
-          findResumeNode(res.root, rec, function (node) {
-            if (settled) return;
-            if (!node) return fail('Не нашёл сохранённую озвучку или серию в источнике.');
-            try {
-              node.play(function (e, stream) {
-                if (settled) return;
-                if (e || !stream || !stream.url) return fail(e ? errorText(e) : 'Источник не вернул ссылку.');
-                finish();
-                node._cachedStream = stream;
-                playStream(stream, node, item || null);
-              });
-            } catch (e) { fail(errorText(e)); }
-          });
+          if (rec._autoNext) {
+            // Look up the next episode that actually exists in the source
+            // (the "next" number may not have aired yet).
+            resolveNextEpisodeNode(rec, res, function (e2, node) {
+              if (settled) return;
+              if (e2) return fail(errorText(e2));
+              playNode(node);
+            });
+            return;
+          }
+          findResumeNode(res.root, rec, function (node) { playNode(node); });
         }
         if (existing) return proceed(null, existing);
         try { adapter.search(ctx, movie, proceed); } catch (e) { fail(errorText(e)); }
