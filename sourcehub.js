@@ -2460,8 +2460,11 @@
     if (document.getElementById('sourcehub-styles')) return;
     var css = [
       '.sourcehub-head{padding:0.65em 1.2em 0.45em;display:flex;flex-direction:column;gap:0.25em;}',
-      '.sourcehub-head__row{display:flex;align-items:center;justify-content:space-between;gap:0.8em;}',
+      '.sourcehub-head__row{display:flex;align-items:flex-start;justify-content:space-between;gap:0.8em;}',
+      '.sourcehub-head__right{display:flex;flex-direction:column;align-items:flex-end;gap:0.35em;flex-shrink:0;}',
       '.sourcehub-head__titleblock{min-width:0;display:flex;flex-direction:column;gap:0.12em;}',
+      '.sourcehub-head__series{font-size:0.8em;color:rgba(255,255,255,0.68);line-height:1.25;}',
+      '.sourcehub-head__crumbs{font-size:0.78em;color:rgba(255,255,255,0.5);margin-top:0.1em;}',
       '.sourcehub-brand{display:inline-flex;align-items:center;gap:0.45em;font-size:0.67em;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#93c5fd;}',
       '.sourcehub-brand__dot{width:0.7em;height:0.7em;border-radius:50%;background:linear-gradient(135deg,#7c5cff,#2f9bff 55%,#2be3a5);box-shadow:0 0 10px rgba(47,155,255,0.55);}',
       '.sourcehub-head__title{font-size:1.45em;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -2489,7 +2492,7 @@
       '.sourcehub-item__title{font-size:1.05em;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-item__meta{font-size:0.8em;color:rgba(255,255,255,0.54);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.sourcehub-item__qualities{display:flex;flex-wrap:wrap;gap:0.3em;margin-top:0.28em;}',
-      '.sourcehub-healthbar{display:flex;flex-wrap:wrap;align-items:center;gap:0.4em;min-height:1.65em;margin-top:0.25em;}',
+      '.sourcehub-healthbar{display:flex;flex-direction:column;align-items:flex-end;gap:0.28em;}',
       '.sourcehub-healthchip{display:inline-flex;align-items:center;gap:0.35em;font-size:0.74em;padding:0.14em 0.55em;border-radius:999px;background:rgba(255,255,255,0.07);color:rgba(255,255,255,0.8);white-space:nowrap;}',
       '.sourcehub-healthchip--ok{background:rgba(74,222,128,0.10);color:#b9f6ca;}',
       '.sourcehub-healthchip--bad{background:rgba(255,107,107,0.12);color:#ffb0b0;}',
@@ -2654,6 +2657,7 @@
     var activeProbes = 0;
     var healthState = null;
     var healthLoading = false;
+    var seriesNote = '';
 
     function makeCtxRequest(url, opts, cb) {
       // cancellable wrapper (we don't abort XHR, just ignore stale responses)
@@ -2685,12 +2689,104 @@
           '<div class="sourcehub-head__titleblock">' +
             '<div class="sourcehub-brand"><span class="sourcehub-brand__dot"></span>Фильмоскоп</div>' +
             '<div class="sourcehub-head__title">' + escapeHtml(title) + '</div>' +
+            '<div class="sourcehub-head__series' + (seriesNote ? '' : ' hide') + '">' + escapeHtml(seriesNote || '') + '</div>' +
+            (stack.length > 1 ? '<div class="sourcehub-head__crumbs">' + escapeHtml(stack.map(function (s) { return s.title; }).join('  ›  ')) + '</div>' : '') +
           '</div>' +
-          '<div class="sourcehub-head__sub">' + sub + '</div>' +
-        '</div>' +
-        '<div class="sourcehub-healthbar">' + healthBarHtml() + '</div>' +
-        (stack.length > 1 ? '<div class="sourcehub-head__sub">' + escapeHtml(stack.map(function (s) { return s.title; }).join('  ›  ')) + '</div>' : '')
+          '<div class="sourcehub-head__right">' +
+            '<div class="sourcehub-head__sub">' + sub + '</div>' +
+            '<div class="sourcehub-healthbar">' + healthBarHtml() + '</div>' +
+          '</div>' +
+        '</div>'
       );
+    }
+
+    function formatSeriesDate(dateStr) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || ''));
+      if (!m) return String(dateStr || '');
+      var months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+      var d = parseInt(m[3], 10), mo = parseInt(m[2], 10) - 1, y = parseInt(m[1], 10);
+      if (isNaN(d) || mo < 0 || mo > 11) return String(dateStr || '');
+      return d + ' ' + months[mo] + (y !== new Date().getFullYear() ? ' ' + y : '');
+    }
+
+    function buildSeriesNote(data) {
+      if (!data || typeof data !== 'object') return '';
+      var next = data.next_episode_to_air || null;
+      var last = data.last_episode_to_air || null;
+      var now = Date.now();
+      function inFuture(ep) {
+        if (!ep || !ep.air_date) return false;
+        var t = Date.parse(String(ep.air_date) + 'T00:00:00');
+        return !isNaN(t) && t > now - 12 * 3600 * 1000;
+      }
+      // Sometimes the upcoming episode is only present as last_episode_to_air (air date in the future)
+      if (!next && last && inFuture(last)) next = last;
+      if (next) {
+        var ns = parseInt(next.season_number, 10) || parseInt(data.number_of_seasons, 10) || 1;
+        var ne = parseInt(next.episode_number, 10) || 0;
+        var text = 'Текущий сезон ' + ns + (ne ? ', следующая серия ' + ne : '');
+        if (next.air_date) text += ' — ' + formatSeriesDate(next.air_date);
+        else text += ' — дата не объявлена';
+        return text;
+      }
+      var fin = 0;
+      if (last) fin = parseInt(last.season_number, 10) || 0;
+      if (!fin) fin = parseInt(data.number_of_seasons, 10) || 0;
+      if (!fin) {
+        try {
+          var rec = getContinueRecord();
+          if (rec && rec.isEpisode) fin = parseInt(rec.season, 10) || 0;
+        } catch (e) {}
+      }
+      return 'Последний сезон ' + (fin || 1) + ' выпущен полностью';
+    }
+
+    function applySeriesData(data) {
+      if (destroyed) return;
+      seriesNote = buildSeriesNote(data);
+      try {
+        var el = header.find('.sourcehub-head__series');
+        if (el.length) {
+          if (seriesNote) el.text(seriesNote).removeClass('hide');
+          else el.addClass('hide').text('');
+        }
+      } catch (e) {}
+    }
+
+    function loadSeriesNote() {
+      var raw = movie.raw || {};
+      var isTv = raw.media_type === 'tv' || raw.first_air_date || raw.original_name || raw.number_of_seasons || raw.name;
+      if (!isTv) { seriesNote = ''; return; }
+      var hasNext = Object.prototype.hasOwnProperty.call(raw, 'next_episode_to_air');
+      var hasLast = Object.prototype.hasOwnProperty.call(raw, 'last_episode_to_air');
+      var hasSeasons = raw.number_of_seasons !== undefined || raw.number_of_episodes !== undefined;
+      if (hasNext || hasLast || hasSeasons) {
+        applySeriesData({
+          next_episode_to_air: raw.next_episode_to_air || null,
+          last_episode_to_air: raw.last_episode_to_air || null,
+          number_of_seasons: raw.number_of_seasons || raw.number_of_episodes || 0
+        });
+        return;
+      }
+      // Card does not carry episode info — ask TMDB directly (as Lampa does)
+      var src = String(raw.source || 'tmdb');
+      if (!raw.id || (src && src !== 'tmdb')) return;
+      var tmdb = L.TMDB;
+      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return;
+      var url;
+      try { url = tmdb.api('tv/' + raw.id + '?api_key=' + tmdb.key() + '&language=ru'); } catch (e) { return; }
+      ctx.request(url, { timeout: 5000, direct: true }, function (err, res) {
+        if (destroyed || err || !res || res.status !== 200) return;
+        var j = parseJson(res.text, null);
+        if (!j) return;
+        try {
+          movie.raw.next_episode_to_air = j.next_episode_to_air || null;
+          movie.raw.last_episode_to_air = j.last_episode_to_air || null;
+          if (j.number_of_seasons !== undefined) movie.raw.number_of_seasons = j.number_of_seasons;
+          if (j.number_of_episodes !== undefined) movie.raw.number_of_episodes = j.number_of_episodes;
+        } catch (e) {}
+        applySeriesData(j);
+      });
     }
 
     function healthBarHtml() {
@@ -2703,10 +2799,7 @@
       var en = ctx.settings.enabled || {};
       for (var i = 0; i < order.length; i++) {
         var id = order[i][0], name = order[i][1];
-        if (en[id] === false) {
-          parts.push('<span class="sourcehub-healthchip sourcehub-healthchip--off"><span class="sourcehub-dot"></span><span class="sourcehub-healthchip__name">' + name + '</span><span class="sourcehub-healthchip__lat">выкл</span></span>');
-          continue;
-        }
+        if (en[id] === false) continue; // disabled sources are not shown at all
         var r = healthState[id];
         if (!r) continue;
         var ok = !!r.ok;
@@ -4183,6 +4276,7 @@
       status = 'loading';
       pending = 0;
       try { syncPull(); } catch (e) {}
+      try { loadSeriesNote(); } catch (e) {}
       renderLoading();
       var active = enabledAdapters(ctx.settings);
       if (!active.length) {
