@@ -2414,16 +2414,11 @@
   function shSyncId(settings) {
     var code = trim((settings && settings.syncCode) || '');
     if (code) return 'c' + shSyncHash('sourcehub-code:' + code);
-    try {
-      var permit = L.Account && L.Account.Permit;
-      var user = permit && permit.user;
-      if (user && user.id) {
-        var pid = (user.profile && user.profile.id) || 0;
-        if (!pid && permit.account && permit.account.profile) pid = permit.account.profile.id || 0;
-        return 'a' + shSyncHash('sourcehub-account:' + user.id + ':' + pid + ':' + (user.email || ''));
-      }
-    } catch (e) {}
-    return '';
+    // All devices configured with the same proxy (same Worker) share one
+    // sync bucket — works regardless of whether Lampa accounts are logged in.
+    var proxy = normalizeProxy(settings && settings.proxy);
+    if (!proxy) return '';
+    return 'p' + shSyncHash('sourcehub-proxy:' + proxy + ':' + trim((settings && settings.token) || ''));
   }
 
   function createBrowserContext() {
@@ -3576,6 +3571,9 @@
         var env = parseJson(res.text, null);
         if (!env || !env.ok || !env.state) return;
         var changed = applySyncState(env.state);
+        // Upload this device's own history too, so a first-time device
+        // (which has no remote data yet) seeds the shared state.
+        try { syncPush(true); } catch (e) {}
         if (!changed || destroyed) return;
         try {
           if (stack && stack.length > 0) renderNodesScreen();
@@ -4239,7 +4237,7 @@
       L.SettingsApi.addParam({
         component: 'sourcehub',
         param: { name: 'sourcehub_sync_code', placeholder: 'авто (аккаунт Lampa)', type: 'input', values: '', 'default': '' },
-        field: { name: 'Синхронизация: код', description: 'Обычно оставьте пустым — «Продолжить просмотр», озвучка и прогресс синхронизируются через ваш аккаунт Lampa на всех устройствах. Если на устройствах нет входа в аккаунт Lampa, введите одинаковый код на всех устройствах.' }
+        field: { name: 'Синхронизация: код', description: 'Обычно оставьте пустым — «Продолжить просмотр», озвучка и прогресс синхронизируются на всех устройствах с одинаковым адресом прокси. Если нужно разделить историю между устройствами/профилями — задайте свой код.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
