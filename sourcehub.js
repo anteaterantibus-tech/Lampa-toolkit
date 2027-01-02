@@ -2413,10 +2413,14 @@
   // Sync bucket is derived from the signed-in CUB/Lampa account: the same on
   // all of the user's devices, different for other accounts sharing the Worker.
   // No keys/tokens to enter, and nothing is derived from the proxy address.
+  // Participation also requires Lampa's own CUB sync to be enabled on the
+  // device: a TV with the account logged in only for plugins (sync off) stays
+  // local and neither sees nor uploads history.
   function shSyncId(settings) {
     try {
       var permit = L.Account && L.Account.Permit;
-      var user = permit && permit.user;
+      if (!permit || !permit.sync) return '';
+      var user = permit.user;
       if (!user || !user.id) return '';
       var pid = 0;
       if (user.profile) pid = (typeof user.profile === 'object') ? (user.profile.id || 0) : (parseInt(user.profile, 10) || 0);
