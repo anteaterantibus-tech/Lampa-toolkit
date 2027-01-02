@@ -2709,18 +2709,37 @@
       return d + ' ' + months[mo] + (y !== new Date().getFullYear() ? ' ' + y : '');
     }
 
+    function isStaleNextDate(ep) {
+      if (!ep || !ep.air_date) return false;
+      var t = Date.parse(String(ep.air_date) + 'T00:00:00');
+      if (isNaN(t)) return false;
+      var d0 = new Date();
+      d0.setHours(0, 0, 0, 0);
+      return t < d0.getTime();
+    }
+
     function buildSeriesNote(data) {
       if (!data || typeof data !== 'object') return '';
       var next = data.next_episode_to_air || null;
       var last = data.last_episode_to_air || null;
-      var now = Date.now();
-      function inFuture(ep) {
-        if (!ep || !ep.air_date) return false;
+      var d0 = new Date();
+      d0.setHours(0, 0, 0, 0);
+      var today = d0.getTime();
+      function airTime(ep) {
+        if (!ep || !ep.air_date) return NaN;
         var t = Date.parse(String(ep.air_date) + 'T00:00:00');
-        return !isNaN(t) && t > now - 12 * 3600 * 1000;
+        return isNaN(t) ? NaN : t;
       }
-      // Sometimes the upcoming episode is only present as last_episode_to_air (air date in the future)
-      if (!next && last && inFuture(last)) next = last;
+      // TMDB may keep a stale next_episode_to_air whose date already passed
+      if (next && next.air_date) {
+        var nt = airTime(next);
+        if (!isNaN(nt) && nt < today) next = null;
+      }
+      // Sometimes the upcoming episode is only present as last_episode_to_air (airs today or later)
+      if (!next && last && last.air_date) {
+        var lt = airTime(last);
+        if (!isNaN(lt) && lt >= today) next = last;
+      }
       if (next) {
         var ns = parseInt(next.season_number, 10) || parseInt(data.number_of_seasons, 10) || 1;
         var ne = parseInt(next.episode_number, 10) || 0;
@@ -2753,6 +2772,31 @@
       } catch (e) {}
     }
 
+    function fetchSeriesDetails(cb) {
+      var raw = movie.raw || {};
+      var src = String(raw.source || 'tmdb');
+      if (!raw.id || (src && src !== 'tmdb')) return cb(null);
+      var tmdb = L.TMDB;
+      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return cb(null);
+      var url;
+      try { url = tmdb.api('tv/' + raw.id + '?api_key=' + tmdb.key() + '&language=ru'); } catch (e) { return cb(null); }
+      ctx.request(url, { timeout: 5000, direct: true }, function (err, res) {
+        if (destroyed || err || !res || res.status !== 200) return cb(null);
+        var j = parseJson(res.text, null);
+        cb(j || null);
+      });
+    }
+
+    function storeSeriesDetails(j) {
+      try {
+        if (!movie.raw || !j) return;
+        movie.raw.next_episode_to_air = j.next_episode_to_air || null;
+        movie.raw.last_episode_to_air = j.last_episode_to_air || null;
+        if (j.number_of_seasons !== undefined) movie.raw.number_of_seasons = j.number_of_seasons;
+        if (j.number_of_episodes !== undefined) movie.raw.number_of_episodes = j.number_of_episodes;
+      } catch (e) {}
+    }
+
     function loadSeriesNote() {
       var raw = movie.raw || {};
       var isTv = raw.media_type === 'tv' || raw.first_air_date || raw.original_name || raw.number_of_seasons || raw.name;
@@ -2761,30 +2805,25 @@
       var hasLast = Object.prototype.hasOwnProperty.call(raw, 'last_episode_to_air');
       var hasSeasons = raw.number_of_seasons !== undefined || raw.number_of_episodes !== undefined;
       if (hasNext || hasLast || hasSeasons) {
-        applySeriesData({
+        var d = {
           next_episode_to_air: raw.next_episode_to_air || null,
           last_episode_to_air: raw.last_episode_to_air || null,
           number_of_seasons: raw.number_of_seasons || raw.number_of_episodes || 0
+        };
+        applySeriesData(d);
+        if (!isStaleNextDate(d.next_episode_to_air)) return;
+        // Card data is outdated (its "next episode" already aired) — refresh from TMDB
+        fetchSeriesDetails(function (j) {
+          if (destroyed || !j) return;
+          storeSeriesDetails(j);
+          applySeriesData(j);
         });
         return;
       }
       // Card does not carry episode info — ask TMDB directly (as Lampa does)
-      var src = String(raw.source || 'tmdb');
-      if (!raw.id || (src && src !== 'tmdb')) return;
-      var tmdb = L.TMDB;
-      if (!tmdb || typeof tmdb.api !== 'function' || typeof tmdb.key !== 'function') return;
-      var url;
-      try { url = tmdb.api('tv/' + raw.id + '?api_key=' + tmdb.key() + '&language=ru'); } catch (e) { return; }
-      ctx.request(url, { timeout: 5000, direct: true }, function (err, res) {
-        if (destroyed || err || !res || res.status !== 200) return;
-        var j = parseJson(res.text, null);
-        if (!j) return;
-        try {
-          movie.raw.next_episode_to_air = j.next_episode_to_air || null;
-          movie.raw.last_episode_to_air = j.last_episode_to_air || null;
-          if (j.number_of_seasons !== undefined) movie.raw.number_of_seasons = j.number_of_seasons;
-          if (j.number_of_episodes !== undefined) movie.raw.number_of_episodes = j.number_of_episodes;
-        } catch (e) {}
+      fetchSeriesDetails(function (j) {
+        if (destroyed || !j) return;
+        storeSeriesDetails(j);
         applySeriesData(j);
       });
     }
