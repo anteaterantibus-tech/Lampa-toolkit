@@ -2388,6 +2388,7 @@
     return {
       proxy: savedProxy,
       token: trim(str('sourcehub_proxy_token', '')),
+      syncCode: trim(str('sourcehub_sync_code', '')),
       qualityLimit: limitQuality,
       minQuality: limitQuality ? minSetting : 0,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -2397,6 +2398,32 @@
       rezkaDirect: boolVal(st.get('sourcehub_rezka_direct', true), true),
       enabled: en
     };
+  }
+
+  // Cross-device sync id: derived from the Lampa account (same on all devices
+  // signed into the same account/profile) or from the manual sync code.
+  function shSyncHash(str) {
+    var h = 2166136261;
+    str = String(str || '');
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return ('00000000' + h.toString(16)).slice(-8);
+  }
+  function shSyncId(settings) {
+    var code = trim((settings && settings.syncCode) || '');
+    if (code) return 'c' + shSyncHash('sourcehub-code:' + code);
+    try {
+      var permit = L.Account && L.Account.Permit;
+      var user = permit && permit.user;
+      if (user && user.id) {
+        var pid = (user.profile && user.profile.id) || 0;
+        if (!pid && permit.account && permit.account.profile) pid = permit.account.profile.id || 0;
+        return 'a' + shSyncHash('sourcehub-account:' + user.id + ':' + pid + ':' + (user.email || ''));
+      }
+    } catch (e) {}
+    return '';
   }
 
   function createBrowserContext() {
@@ -2907,7 +2934,11 @@
           keys.slice(0, keys.length - 400).forEach(function (k) { delete all[k]; });
         }
         L.Storage.set('sourcehub_voice_memory', all);
-        if (provider) L.Storage.set('sourcehub_last_provider', provider);
+        if (provider) {
+          L.Storage.set('sourcehub_last_provider', provider);
+          L.Storage.set('sourcehub_last_provider_ts', Date.now());
+        }
+        try { syncPush(); } catch (e) {}
       } catch (e) {}
     }
     function getLastProvider() {
@@ -2959,10 +2990,51 @@
     }
 
     var resumeBusy = false;
+    function recordFromTimeline() {
+      try {
+        var snap = getTimelineSnapshot();
+        var key = cardKeyFor();
+        if (!key) return null;
+        var best = null;
+        for (var h in snap) {
+          if (!Object.prototype.hasOwnProperty.call(snap, h)) continue;
+          var r = snap[h];
+          if (!r || typeof r !== 'object') continue;
+          if (String(r.card || '') !== key) continue;
+          var pct = parseFloat(r.percent) || 0;
+          if (pct <= 0) continue;
+          var upd = parseFloat(r.updated) || 0;
+          if (!best || upd > best.updated) best = { hash: h, season: r.season, episode: r.episode, percent: pct, updated: upd };
+        }
+        if (!best) return null;
+        var isEp = best.season !== undefined && best.season !== null && best.episode !== undefined && best.episode !== null;
+        var provider = chooseContinueProvider(getLastProvider());
+        var sn = isEp ? (parseInt(best.season, 10) || 1) : undefined;
+        var en = isEp ? (parseInt(best.episode, 10) || 1) : undefined;
+        return {
+          provider: provider,
+          voiceName: '',
+          voiceId: '',
+          isEpisode: !!isEp,
+          season: sn,
+          episode: en,
+          nodeTitle: isEp ? ('Серия ' + en) : '',
+          ts: best.updated,
+          fromTimeline: true
+        };
+      } catch (e) { return null; }
+    }
     function getContinueRecord() {
+      // Prefer this device's last played voice (remembers provider/voice too).
       try {
         var rec = readVoiceMemory()[voiceMemoryKey()];
         if (rec && rec.provider && typeof rec.isEpisode === 'boolean') return rec;
+      } catch (e) {}
+      // No local record (e.g. progress synced from another device): derive the
+      // continue target from Lampa's timeline storage (synced via Lampa account).
+      try {
+        var synced = recordFromTimeline();
+        if (synced) return synced;
       } catch (e) {}
       return null;
     }
@@ -2983,6 +3055,23 @@
           var val = typeof r === 'number' ? r : (parseFloat(r.percent) || 0);
           if (val > best) best = val;
           if (best > 0) break;
+        }
+      }
+      // Cross-device sync: records carry card/season/episode binding — use it
+      // when the title hash differs (or the title metadata changed).
+      var ckey = cardKeyFor(useEp ? sn : undefined, useEp ? en : undefined);
+      if (ckey) {
+        for (var ch in snap) {
+          if (!Object.prototype.hasOwnProperty.call(snap, ch)) continue;
+          var rr = snap[ch];
+          if (!rr || typeof rr !== 'object' || String(rr.card || '') !== ckey) continue;
+          if (useEp) {
+            if ((parseInt(rr.season, 10) || 0) !== sn || (parseInt(rr.episode, 10) || 0) !== en) continue;
+          } else if (rr.season !== undefined && rr.season !== null && rr.episode !== undefined && rr.episode !== null) {
+            continue;
+          }
+          var cv = parseFloat(rr.percent) || 0;
+          if (cv > best) best = cv;
         }
       }
       return Math.min(100, Math.max(0, best));
@@ -3085,6 +3174,7 @@
     }
     function startContinueWatch(rec, item) {
       if (!rec || resumeBusy) return;
+      rec = extend({}, rec, { provider: chooseContinueProvider(rec.provider) });
       resumeBusy = true;
       try { if (item) item.addClass('sourcehub-item--loading'); } catch (e) {}
       try { L.Noty.show('Продолжаю просмотр…'); } catch (e) {}
@@ -3153,6 +3243,28 @@
       if (!titles.length) titles.push('');
       return titles;
     }
+    function cardKeyFor(season, episode) {
+      try {
+        if (!L.Timeline || typeof L.Timeline.link !== 'function') return '';
+        var raw = movie.raw || {};
+        var meta = null;
+        if (season !== undefined && season !== null && episode !== undefined && episode !== null) {
+          meta = L.Timeline.link(raw, season, episode);
+        }
+        if (!meta) meta = L.Timeline.link(raw, 1, 1);
+        if (!meta) meta = L.Timeline.link(raw);
+        return meta && meta.card ? String(meta.card) : '';
+      } catch (e) { return ''; }
+    }
+    function chooseContinueProvider(preferred) {
+      var en = (ctx && ctx.settings && ctx.settings.enabled) || {};
+      var known = { 'HDrezka': 'rezka', 'CDNVideoHub': 'cdnvideohub', 'Collaps': 'collaps', 'AniLibria': 'anilibria' };
+      if (preferred && known[preferred] && en[known[preferred]]) return preferred;
+      if (en.rezka) return 'HDrezka';
+      if (en.cdnvideohub) return 'CDNVideoHub';
+      if (en.anilibria) return 'AniLibria';
+      return preferred || 'HDrezka';
+    }
     function getTimelineSnapshot() {
       var t = now();
       if (timelineSnapCache && t - timelineSnapTime < 500) return timelineSnapCache;
@@ -3173,6 +3285,19 @@
       var titles = timelineTitleVariants();
       var snap = getTimelineSnapshot();
       var hashCache = {};
+      var byCard = {};
+      var ckey = cardKeyFor();
+      if (ckey) {
+        for (var ch in snap) {
+          if (!Object.prototype.hasOwnProperty.call(snap, ch)) continue;
+          var cr = snap[ch];
+          if (!cr || typeof cr !== 'object' || String(cr.card || '') !== ckey) continue;
+          if (cr.season === undefined || cr.season === null || cr.episode === undefined || cr.episode === null) continue;
+          var ck = (parseInt(cr.season, 10) || 1) + '|' + (parseInt(cr.episode, 10) || 1);
+          var cval = parseFloat(cr.percent) || 0;
+          if (!byCard[ck] || cval > byCard[ck]) byCard[ck] = cval;
+        }
+      }
       var sum = 0;
       var watched = 0;
       for (var i = 0; i < total; i++) {
@@ -3194,6 +3319,8 @@
             if (pct > 0) break;
           }
         }
+        var cpct = byCard[sn + '|' + en] || 0;
+        if (cpct > pct) pct = cpct;
         pct = Math.min(100, Math.max(0, pct));
         sum += pct;
         if (pct >= 95) watched++;
@@ -3271,7 +3398,7 @@
       timelineSnapTime = 0;
       try {
         if (stack.length === 0) {
-          if (status === 'results' || status === 'empty') refreshContinueBlock();
+          if (status === 'results' || status === 'empty' || status === 'loading') refreshContinueBlock();
           return;
         }
         var screen = stack[stack.length - 1];
@@ -3285,6 +3412,176 @@
           }
         }
       } catch (e) {}
+      try { syncPush(); } catch (e) {}
+    }
+
+    var syncTimer = null;
+    var syncPullAt = 0;
+    var syncPulling = false;
+    var syncApplying = false;
+
+    function syncEndpoint() {
+      try {
+        if (!ctx || !ctx.settings) return '';
+        var proxy = normalizeProxy(ctx.settings.proxy);
+        var sid = shSyncId(ctx.settings);
+        if (!proxy || !sid) return '';
+        var u = proxy + '/sync?id=' + encodeURIComponent(sid);
+        if (ctx.settings.token) u += '&token=' + encodeURIComponent(ctx.settings.token);
+        return u;
+      } catch (e) { return ''; }
+    }
+
+    function collectSyncProgress() {
+      var out = {};
+      try {
+        var snap = getTimelineSnapshot();
+        var cut = Date.now() - 120 * 24 * 60 * 60 * 1000;
+        var list = [];
+        for (var h in snap) {
+          if (!Object.prototype.hasOwnProperty.call(snap, h)) continue;
+          var r = snap[h];
+          if (!r || typeof r !== 'object') continue;
+          if (!r.card) continue;
+          var upd = Number(r.updated) || 0;
+          if (upd && upd < cut) continue;
+          list.push({ h: h, r: r, upd: upd });
+        }
+        list.sort(function (a, b) { return b.upd - a.upd; });
+        list = list.slice(0, 500);
+        for (var i = 0; i < list.length; i++) {
+          var r2 = list[i].r;
+          var item = {
+            percent: Math.round(Number(r2.percent) || 0),
+            time: Number(r2.time) || 0,
+            duration: Number(r2.duration) || 0,
+            updated: Number(r2.updated) || 0,
+            card: String(r2.card || '')
+          };
+          if (r2.season !== undefined && r2.season !== null) item.season = parseInt(r2.season, 10) || 0;
+          if (r2.episode !== undefined && r2.episode !== null) item.episode = parseInt(r2.episode, 10) || 0;
+          out[list[i].h] = item;
+        }
+      } catch (e) {}
+      return out;
+    }
+
+    function syncPush(immediate) {
+      if (!syncEndpoint()) return;
+      if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+      syncTimer = setTimeout(function () {
+        syncTimer = null;
+        var ep = syncEndpoint();
+        if (!ep) return;
+        var payload;
+        try {
+          payload = JSON.stringify({
+            voices: readVoiceMemory(),
+            lastProvider: getLastProvider(),
+            lastProviderTs: Number(L.Storage.get('sourcehub_last_provider_ts', 0)) || 0,
+            progress: collectSyncProgress()
+          });
+        } catch (e) { return; }
+        if (!payload || payload.length > 3000000) return;
+        rawTransport('POST', ep, { 'Content-Type': 'application/json' }, payload, 15000, false, function () {});
+      }, immediate ? 60 : 2500);
+    }
+
+    function applySyncState(state) {
+      var changed = false;
+      syncApplying = true;
+      try {
+        if (state.voices && typeof state.voices === 'object') {
+          var local = readVoiceMemory();
+          var vkeys = Object.keys(state.voices);
+          var vchanged = false;
+          for (var i = 0; i < vkeys.length; i++) {
+            var k = vkeys[i];
+            var rv = state.voices[k];
+            if (!rv || typeof rv !== 'object') continue;
+            var lv = local[k];
+            if (!lv || (Number(rv.ts) || 0) > (Number(lv.ts) || 0)) { local[k] = rv; vchanged = true; }
+          }
+          if (vchanged) {
+            var lkeys = Object.keys(local);
+            if (lkeys.length > 400) {
+              lkeys.sort(function (a, b) { return ((local[a] && local[a].ts) || 0) - ((local[b] && local[b].ts) || 0); });
+              lkeys.slice(0, lkeys.length - 400).forEach(function (kk) { delete local[kk]; });
+            }
+            L.Storage.set('sourcehub_voice_memory', local);
+            changed = true;
+          }
+        }
+        if (state.lastProvider) {
+          var curTs = Number(L.Storage.get('sourcehub_last_provider_ts', 0)) || 0;
+          var remTs = Number(state.lastProviderTs) || 0;
+          if (remTs > curTs) {
+            L.Storage.set('sourcehub_last_provider', String(state.lastProvider));
+            L.Storage.set('sourcehub_last_provider_ts', remTs);
+            changed = true;
+          }
+        }
+        if (state.progress && typeof state.progress === 'object' && L.Timeline && typeof L.Timeline.update === 'function') {
+          var snap = getTimelineSnapshot();
+          var profile = 0;
+          try {
+            var pr = L.Account && L.Account.Permit;
+            if (pr && pr.account && pr.account.profile) profile = pr.account.profile.id || 0;
+          } catch (e) {}
+          var pkeys = Object.keys(state.progress);
+          var applied = 0;
+          for (var j = 0; j < pkeys.length; j++) {
+            var h = pkeys[j];
+            var rp = state.progress[h];
+            if (!rp || typeof rp !== 'object') continue;
+            var lp = snap[h];
+            var lpUpd = (lp && typeof lp === 'object') ? (Number(lp.updated) || 0) : -1;
+            var rpUpd = Number(rp.updated) || 0;
+            if (!rpUpd || rpUpd <= lpUpd) continue;
+            var params = {
+              hash: h,
+              percent: Math.max(0, Math.min(100, Number(rp.percent) || 0)),
+              time: Number(rp.time) || 0,
+              duration: Number(rp.duration) || 0,
+              updated: rpUpd,
+              received: true,
+              profile: profile
+            };
+            if (rp.card) params.card = String(rp.card);
+            if (rp.season !== undefined && rp.season !== null) params.season = parseInt(rp.season, 10) || 0;
+            if (rp.episode !== undefined && rp.episode !== null) params.episode = parseInt(rp.episode, 10) || 0;
+            try { L.Timeline.update(params); applied++; } catch (e) {}
+          }
+          if (applied) {
+            timelineSnapCache = null;
+            timelineSnapTime = 0;
+            changed = true;
+          }
+        }
+      } catch (e) {}
+      syncApplying = false;
+      return changed;
+    }
+
+    function syncPull() {
+      var ep = syncEndpoint();
+      if (!ep || syncPulling) return;
+      var t = now();
+      if (t - syncPullAt < 4000) return;
+      syncPullAt = t;
+      syncPulling = true;
+      rawTransport('GET', ep, {}, null, 12000, false, function (err, res) {
+        syncPulling = false;
+        if (err || !res || res.status !== 200) return;
+        var env = parseJson(res.text, null);
+        if (!env || !env.ok || !env.state) return;
+        var changed = applySyncState(env.state);
+        if (!changed || destroyed) return;
+        try {
+          if (stack && stack.length > 0) renderNodesScreen();
+          else refreshOnResume();
+        } catch (e) {}
+      });
     }
 
     function refreshNodeTimelineUi(node) {
@@ -3329,6 +3626,7 @@
         if (L.Timeline && typeof L.Timeline.update === 'function') L.Timeline.update(view);
       } catch (e) {}
       refreshNodeTimelineUi(node);
+      try { syncPush(true); } catch (e) {}
       try { L.Noty.show(mode === 'clear' ? 'Тайм-код сброшен' : 'Отмечено как просмотренное'); } catch (e) {}
     }
 
@@ -3749,6 +4047,7 @@
       errors = [];
       status = 'loading';
       pending = 0;
+      try { syncPull(); } catch (e) {}
       renderLoading();
       var active = enabledAdapters(ctx.settings);
       if (!active.length) {
@@ -3816,7 +4115,9 @@
         if (L.Listener && typeof L.Listener.follow === 'function') {
           L.Listener.follow('state:changed', function (e) {
             if (destroyed || !e || e.target !== 'timeline' || e.reason !== 'update') return;
+            if (syncApplying) return;
             try { refreshOnResume(); } catch (err) {}
+            try { syncPush(); } catch (err) {}
           });
         }
       } catch (e) {}
@@ -3858,6 +4159,7 @@
         startSearch();
       } else {
         refreshOnResume();
+        try { syncPull(); } catch (e) {}
         L.Controller.toggle('content');
       }
     };
@@ -3933,6 +4235,11 @@
         param: { name: 'sourcehub_proxy_help', type: 'button' },
         field: { name: 'Как настроить прокси', description: 'Короткая инструкция и ссылка для создания своего прокси.' },
         onChange: function () { setTimeout(showProxyHelpModal, 100); }
+      });
+      L.SettingsApi.addParam({
+        component: 'sourcehub',
+        param: { name: 'sourcehub_sync_code', placeholder: 'авто (аккаунт Lampa)', type: 'input', values: '', 'default': '' },
+        field: { name: 'Синхронизация: код', description: 'Обычно оставьте пустым — «Продолжить просмотр», озвучка и прогресс синхронизируются через ваш аккаунт Lampa на всех устройствах. Если на устройствах нет входа в аккаунт Lampa, введите одинаковый код на всех устройствах.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',

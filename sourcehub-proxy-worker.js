@@ -959,6 +959,73 @@ async function handleProbeInner(url) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Cross-device sync for the SourceHub plugin (voice memory + progress backups).
+// Stored in a KV namespace (binding SOURCEHUB_SYNC), keyed by a hashed sync id.
+// ---------------------------------------------------------------------------
+
+function sanitizeSyncId(id) {
+  return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+function mergeByField(current, incoming, field, cap) {
+  const out = Object.assign({}, current && typeof current === 'object' ? current : {});
+  if (incoming && typeof incoming === 'object') {
+    for (const k of Object.keys(incoming)) {
+      const nv = incoming[k];
+      if (!nv || typeof nv !== 'object') continue;
+      const ov = out[k];
+      if (!ov || (Number(nv[field]) || 0) >= (Number(ov[field]) || 0)) out[k] = nv;
+    }
+  }
+  const keys = Object.keys(out);
+  if (keys.length > cap) {
+    keys.sort(function (a, b) { return (Number(out[a][field]) || 0) - (Number(out[b][field]) || 0); });
+    for (const k of keys.slice(0, keys.length - cap)) delete out[k];
+  }
+  return out;
+}
+
+function emptySyncState() {
+  return { voices: {}, progress: {}, lastProvider: '', lastProviderTs: 0 };
+}
+
+async function handleSyncGet(url, env) {
+  const id = sanitizeSyncId(url.searchParams.get('id'));
+  if (id.length < 6) return json({ ok: false, error: 'bad_sync_id' }, 400);
+  if (!env || !env.SOURCEHUB_SYNC) return json({ ok: false, error: 'sync_unavailable' }, 501);
+  let state = null;
+  try { state = await env.SOURCEHUB_SYNC.get('sync:' + id, 'json'); } catch (e) { state = null; }
+  return json({ ok: true, state: state || emptySyncState() });
+}
+
+async function handleSyncPost(request, url, env) {
+  const id = sanitizeSyncId(url.searchParams.get('id'));
+  if (id.length < 6) return json({ ok: false, error: 'bad_sync_id' }, 400);
+  if (!env || !env.SOURCEHUB_SYNC) return json({ ok: false, error: 'sync_unavailable' }, 501);
+  let incoming = null;
+  try { incoming = await request.json(); } catch (e) { return json({ ok: false, error: 'bad_json' }, 400); }
+  if (!incoming || typeof incoming !== 'object') return json({ ok: false, error: 'bad_body' }, 400);
+  let cur = null;
+  try { cur = await env.SOURCEHUB_SYNC.get('sync:' + id, 'json'); } catch (e) { cur = null; }
+  cur = cur && typeof cur === 'object' ? cur : emptySyncState();
+  const voices = mergeByField(cur.voices, incoming.voices, 'ts', 500);
+  const progress = mergeByField(cur.progress, incoming.progress, 'updated', 800);
+  let lastProvider = cur.lastProvider || '';
+  let lastProviderTs = Number(cur.lastProviderTs) || 0;
+  if (incoming.lastProvider && Number(incoming.lastProviderTs || 0) >= lastProviderTs) {
+    lastProvider = String(incoming.lastProvider);
+    lastProviderTs = Number(incoming.lastProviderTs || 0);
+  }
+  const state = { voices: voices, progress: progress, lastProvider: lastProvider, lastProviderTs: lastProviderTs, updated: Date.now() };
+  try {
+    await env.SOURCEHUB_SYNC.put('sync:' + id, JSON.stringify(state), { expirationTtl: 60 * 60 * 24 * 180 });
+  } catch (e) {
+    return json({ ok: false, error: 'sync_store_failed' }, 502);
+  }
+  return json({ ok: true, state: state });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -966,7 +1033,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'sourcehub-proxy', version: 10 });
+      return json({ ok: true, service: 'sourcehub-proxy', version: 11, sync: !!(env && env.SOURCEHUB_SYNC) });
     }
     if (url.pathname === '/proxy' && request.method === 'POST') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
@@ -979,6 +1046,12 @@ export default {
     if (url.pathname === '/probe') {
       if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
       return handleProbe(url);
+    }
+    if (url.pathname === '/sync') {
+      if (!checkToken(request, url, env)) return json({ ok: false, error: 'proxy_token' }, 403);
+      if (request.method === 'GET') return handleSyncGet(url, env);
+      if (request.method === 'POST') return handleSyncPost(request, url, env);
+      return json({ ok: false, error: 'method_not_allowed' }, 405);
     }
     return json({ ok: false, error: 'not_found' }, 404);
   }
