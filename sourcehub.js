@@ -2388,7 +2388,6 @@
     return {
       proxy: savedProxy,
       token: trim(str('sourcehub_proxy_token', '')),
-      syncCode: trim(str('sourcehub_sync_code', '')),
       qualityLimit: limitQuality,
       minQuality: limitQuality ? minSetting : 0,
       rezkaMirror: trim(str('sourcehub_rezka_mirror', REZKA_DEFAULT_MIRROR)) || REZKA_DEFAULT_MIRROR,
@@ -2411,14 +2410,20 @@
     }
     return ('00000000' + h.toString(16)).slice(-8);
   }
+  // Sync bucket is derived from the signed-in CUB/Lampa account: the same on
+  // all of the user's devices, different for other accounts sharing the Worker.
+  // No keys/tokens to enter, and nothing is derived from the proxy address.
   function shSyncId(settings) {
-    var code = trim((settings && settings.syncCode) || '');
-    if (code) return 'c' + shSyncHash('sourcehub-code:' + code);
-    // All devices configured with the same proxy (same Worker) share one
-    // sync bucket — works regardless of whether Lampa accounts are logged in.
-    var proxy = normalizeProxy(settings && settings.proxy);
-    if (!proxy) return '';
-    return 'p' + shSyncHash('sourcehub-proxy:' + proxy + ':' + trim((settings && settings.token) || ''));
+    try {
+      var permit = L.Account && L.Account.Permit;
+      var user = permit && permit.user;
+      if (!user || !user.id) return '';
+      var pid = 0;
+      if (user.profile) pid = (typeof user.profile === 'object') ? (user.profile.id || 0) : (parseInt(user.profile, 10) || 0);
+      if (!pid && permit.account && permit.account.profile) pid = parseInt(permit.account.profile.id, 10) || 0;
+      var email = user.email || '';
+      return 'a' + shSyncHash('sourcehub-account:' + user.id + ':' + pid + ':' + email);
+    } catch (e) { return ''; }
   }
 
   function createBrowserContext() {
@@ -4233,11 +4238,6 @@
         param: { name: 'sourcehub_proxy_help', type: 'button' },
         field: { name: 'Как настроить прокси', description: 'Короткая инструкция и ссылка для создания своего прокси.' },
         onChange: function () { setTimeout(showProxyHelpModal, 100); }
-      });
-      L.SettingsApi.addParam({
-        component: 'sourcehub',
-        param: { name: 'sourcehub_sync_code', placeholder: 'авто (аккаунт Lampa)', type: 'input', values: '', 'default': '' },
-        field: { name: 'Синхронизация: код', description: 'Обычно оставьте пустым — «Продолжить просмотр», озвучка и прогресс синхронизируются на всех устройствах с одинаковым адресом прокси. Если нужно разделить историю между устройствами/профилями — задайте свой код.' }
       });
       L.SettingsApi.addParam({
         component: 'sourcehub',
